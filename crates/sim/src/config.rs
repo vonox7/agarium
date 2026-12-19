@@ -77,8 +77,9 @@ config! {
     /// Eater mass must be >= this times the victim's mass.
     eat_ratio: f32 = 1.25,
     /// How far the victim must be covered: center distance < r_eater - r_victim * overlap.
-    /// 0 = eaten as soon as its center is under the eater.
-    eat_overlap: f32 = 0.0,
+    /// 0 = eaten as soon as its center is under the eater; 1/3 is agar.io
+    /// (Ogar: eatDistance = R - r / 3), so the victim is mostly swallowed first.
+    eat_overlap: f32 = 0.33,
     /// The same for touching a virus (bigger cells pop on it).
     virus_overlap: f32 = 0.4,
     virus_eat_ratio: f32 = 1.33,
@@ -105,9 +106,10 @@ config! {
     /// a player out of lives stays dead, so the last one alive wins.
     max_lives: u32 = 0,
     lives_from_tick: u32 = 0,
-    /// Cell speed = speed_k * radius^speed_exp (units per second).
-    speed_k: f32 = 1030.0,
-    speed_exp: f32 = -0.4,
+    /// Cell speed = speed_k * radius^speed_exp (units per second). Agar.io
+    /// (reverse-engineered): 86.05 / radius^0.45 per 40 ms tick.
+    speed_k: f32 = 2150.0,
+    speed_exp: f32 = -0.45,
     /// Visible half-height = view_base * (sum_radius / start_radius)^view_exp; width is 16:9.
     view_base: f32 = 750.0,
     view_exp: f32 = 0.4,
