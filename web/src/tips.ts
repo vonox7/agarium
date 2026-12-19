@@ -14,11 +14,11 @@ const COLORS: Record<string, string> = {
   food: '#96c8ff', prey: '#ffd24f', danger: '#ff5e7a', threat: '#ff5e7a', memory: '#ff9fb0',
   virus: '#55e37a', obstacle: '#55e37a', wall: '#8f7bff', hide: '#4fd1ff', decision: '#ffffff',
   hunter: '#f0525c', farmer: '#f08a34', coward: '#3e9cf0', neural: '#a66cf5', radar: '#e8559e',
-  field: '#2fbfae', wanderer: '#a3abbd', random: '#8e97ab', human: '#ffc83d', safe: '#9fb0d8', threatened: '#ff6b81',
+  field: '#2fbfae', random: '#8e97ab', human: '#ffc83d', safe: '#9fb0d8', threatened: '#ff6b81',
 };
 
 // Two different things:
-//  * an ALGORITHM is the code that decides (field, neural, radar, wanderer, random);
+//  * an ALGORITHM is the code that decides (field, neural, radar, random);
 //  * a STRATEGY is one set of weights for an algorithm. The field algorithm has
 //    three hand-made strategies (hunter, farmer, coward); the nets come with
 //    default weights, and evolution or {gene=…} overrides make new strategies.
@@ -28,7 +28,6 @@ const ALGORITHM: Record<string, string> = {
   field: 'Adds up weighted pulls ({food}, {prey}, {danger}, {wall}…) and moves along the sum.\nStrategies = different weights: {hunter}, {farmer}, {coward}.',
   neural: 'A tiny neural net: **13 inputs → 6 → 3 outputs**.\nReads summed directions, decides where to go and when to split.',
   radar: 'A neural net that sees the screen as **8 directions × 4 senses**: {food}, {threat}, {prey}, {obstacle}.',
-  wanderer: 'Baseline: walks straight, turns at walls, ignores everything else.',
   random: 'Baseline: moves, splits and ejects **at random**.\nThe floor every strategy should beat.',
 };
 

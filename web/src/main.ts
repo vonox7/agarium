@@ -272,13 +272,22 @@ function setCam(m: CamMode): void {
   renderCamCtl();
 }
 
-/** Leader mode: switch to a new #1 only when it is clearly bigger, so the camera doesn't ping-pong. */
+/** Leader mode: a new #1 has to stay ahead for a moment before the camera
+ * moves: 1 s when the two are close, less the clearer the lead (none from
+ * 30% bigger on), and at once if the followed player is gone. */
+let challenger = -1, challengerSince = 0;
 function followLeader(force = false): void {
   const h = force ? json<Hud>(W.hud()) : hud;
   if (!h?.lb?.length) return;
   const [top, topMass] = h.lb[0];
+  if (top === h.follow) { challenger = -1; return; }
   const cur = h.lb.find(([i]) => i === h.follow);
-  if (top !== h.follow && (force || !cur || topMass > cur[1] * 1.15)) {
+  const now = performance.now();
+  if (top !== challenger) { challenger = top; challengerSince = now; }
+  const lead = cur ? topMass / Math.max(1, cur[1]) : Infinity;
+  const wait = 1000 * Math.min(1, Math.max(0, (1.3 - lead) / 0.3));
+  if (force || !cur || now - challengerSince >= wait) {
+    challenger = -1;
     lastFollow = top;
     W.follow(top);
   }
@@ -320,7 +329,7 @@ function bindUi(): void {
     const a = b.dataset.algo!;
     b.dataset.tip = a === 'field' ? `${algorithmTip('field')}\nEach button adds 20 bots with that strategy.`
       : a === 'neural' ? '**Algorithms:** {neural} and {radar}\nTwo small neural nets, with default weights.\nEvolve better weights with `agarium evolve`.'
-      : '**Baselines**\nVery simple bots to compare against: {wanderer} and {random}.';
+      : '**Baseline**\n{random}: moves at random. Any real strategy must beat it.';
   }
   for (const b of document.querySelectorAll<HTMLElement>('#presets [data-p]')) {
     const p = b.dataset.p!;
@@ -605,7 +614,17 @@ function drawLabels(): void {
     }
   }
 
+  // Followed bot: its senses are drawn on its biggest piece. Reserve that
+  // space (caption under the cell, and the radar ring) so no name lands on it.
+  let bi = -1;
+  if (brainOn) for (let i = 0; i < n; i++) if (L[i * LS + 3] === follow && (bi < 0 || L[i * LS + 2] > L[bi * LS + 2])) bi = i;
   const boxes: number[] = [];
+  if (bi >= 0) {
+    const bx = L[bi * LS], by = L[bi * LS + 1], r0 = L[bi * LS + 2] + 6 * dpr;
+    const ring = shownBrain!.type === 'radar' ? 32 * dpr : 0;
+    boxes.push(bx, by + r0 + ring + 14 * dpr, 100 * dpr, 9 * dpr);
+    if (ring) boxes.push(bx, by, (r0 + ring) * 0.85, (r0 + ring) * 0.85);
+  }
   const named = new Set<number>();
   for (const i of order) {
     const x = L[i * LS], y = L[i * LS + 1], r = L[i * LS + 2], id = L[i * LS + 3], m = L[i * LS + 4];
@@ -642,8 +661,6 @@ function drawLabels(): void {
 
   if (brainOn) {
     // Anchor on the followed player's biggest visible piece.
-    let bi = -1;
-    for (let i = 0; i < n; i++) if (L[i * LS + 3] === follow && (bi < 0 || L[i * LS + 2] > L[bi * LS + 2])) bi = i;
     if (bi >= 0) drawBrainOnCell(ctx, L[bi * LS], L[bi * LS + 1], L[bi * LS + 2] + 6 * dpr, shownBrain!, dpr);
   }
 }

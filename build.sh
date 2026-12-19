@@ -18,7 +18,7 @@ fi
 "$CARGO" build --release -p agarium-cli
 
 rm -rf dist && mkdir -p dist
-cp web/index.html web/style.css dist/
+cp web/index.html web/style.css web/favicon.svg dist/
 cp target/wasm32-unknown-unknown/release/agarium_web.wasm dist/agarium.wasm
 bun build ./web/src/main.ts --outdir ./dist --target browser --sourcemap=linked
 

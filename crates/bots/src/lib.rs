@@ -1,6 +1,6 @@
 //! AI strategies.
 //!
-//! * A **kind** is an algorithm (`field`, `neural`, `wanderer`, `random`) with
+//! * A **kind** is an algorithm (`field`, `neural`, `radar`, `random`) with
 //!   a list of named genes.
 //! * A **spec** is a kind + label + concrete genome. Presets such as
 //!   `hunter`, `farmer` or `coward` are just field-bot genomes.
@@ -9,35 +9,34 @@
 //! register it in [`genes`], [`preset`] and [`make_agent`].
 
 mod field;
+mod random;
 pub mod genome;
 pub mod neural;
 pub mod radar;
 pub mod senses;
-mod wanderer;
 
 pub use field::FieldBot;
 pub use genome::{Gene, Spec};
 pub use neural::NeuralBot;
 pub use radar::RadarBot;
-pub use wanderer::{RandomBot, Wanderer};
+pub use random::RandomBot;
 
 use sim::Agent;
 
-pub const KINDS: &[&str] = &["field", "neural", "radar", "wanderer", "random"];
+pub const KINDS: &[&str] = &["field", "neural", "radar", "random"];
 /// Presets usable by name in rosters.
-pub const PRESETS: &[&str] = &["hunter", "farmer", "coward", "neural", "radar", "wanderer", "random"];
+pub const PRESETS: &[&str] = &["hunter", "farmer", "coward", "neural", "radar", "random"];
 
 /// Default roster shares for "N bots".
 pub const DEFAULT_MIX: &[(&str, u32)] =
-    &[("hunter", 25), ("farmer", 22), ("coward", 18), ("neural", 12), ("radar", 12), ("wanderer", 6), ("random", 5)];
+    &[("hunter", 27), ("farmer", 24), ("coward", 18), ("neural", 13), ("radar", 13), ("random", 5)];
 
 pub fn genes(kind: &str) -> Option<Vec<Gene>> {
     Some(match kind {
         "field" => field::genes(),
         "neural" => neural::genes(),
         "radar" => radar::genes(),
-        "wanderer" => wanderer::wanderer_genes(),
-        "random" => wanderer::random_genes(),
+        "random" => random::random_genes(),
         _ => return None,
     })
 }
@@ -58,7 +57,7 @@ pub fn preset(name: &str) -> Option<Spec> {
         "field" => Spec { kind: "field".into(), label: "field".into(), genome: defaults("field") },
         "neural" => Spec { kind: "neural".into(), label: "neural".into(), genome: neural::default_genome() },
         "radar" => Spec { kind: "radar".into(), label: "radar".into(), genome: radar::default_genome() },
-        "wanderer" | "random" => Spec { kind: name.into(), label: name.into(), genome: defaults(name) },
+        "random" => Spec { kind: name.into(), label: name.into(), genome: defaults(name) },
         _ => return None,
     })
 }
@@ -93,7 +92,6 @@ pub fn make_agent(spec: &Spec, seed: u64) -> Option<Box<dyn Agent>> {
         "field" => Box::new(FieldBot::new(&spec.genome, seed)),
         "neural" => Box::new(NeuralBot::new(&upgrade_genome("neural", spec.genome.clone()))),
         "radar" => Box::new(RadarBot::new(&upgrade_genome("radar", spec.genome.clone()))),
-        "wanderer" => Box::new(Wanderer::new(&spec.genome, seed)),
         "random" => Box::new(RandomBot::new(&spec.genome, seed)),
         _ => return None,
     })

@@ -23,7 +23,7 @@ USAGE:
 ROSTER is a bot count using the default mix (\"200\") or a list of
 name[{gene=v;...}][@genome-file][:count], e.g.
   \"hunter:40, hunter{prey=6;threat=2}:20, neural@best.genome:30, random:10\"
-Strategies: hunter, farmer, coward (field algorithm); neural, radar, wanderer, random (default weights).
+Strategies: hunter, farmer, coward (field algorithm); neural, radar, random (default weights).
 --think K: bots decide every K ticks (default 3; 25 ticks = 1s).";
 
 fn main() {

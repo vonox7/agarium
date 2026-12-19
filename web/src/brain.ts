@@ -209,10 +209,12 @@ function drawField(d: BrainField, w: number, h: number): void {
   };
   for (const t of terms) if (t.m > 1e-3) arrow((t.x / maxM) * R, (t.y / maxM) * R, TERM_COLORS[t.n] || '#fff', 2.5);
   arrow(d.dir[0] * R * 1.08, d.dir[1] * R * 1.08, '#ffffff', 1.5);
-  // bars
-  const bx = 200, bw = w - bx - 50;
+  // Bars to the right of the dial; the label column is as wide as the longest
+  // label, so labels never run into the dial or each other.
   ctx.font = '11px ui-sans-serif, system-ui, sans-serif';
   ctx.textBaseline = 'middle';
+  const labelW = Math.max(...terms.map((t) => ctx.measureText(t.n).width));
+  const bx = Math.max(200, cx + R + 14 + labelW + 6), bw = Math.max(40, w - bx - 40);
   terms.forEach((t, i) => {
     const y = 20 + i * 22;
     ctx.fillStyle = '#aab6dc'; ctx.textAlign = 'right';
@@ -224,15 +226,20 @@ function drawField(d: BrainField, w: number, h: number): void {
     ctx.fillStyle = '#dfe7ff'; ctx.textAlign = 'left';
     ctx.fillText(t.m.toFixed(2), bx + bw + 6, y);
   });
-  const y = 20 + terms.length * 22 + 6;
+  // Status line under the bars, starting at the bars' left edge; the second
+  // item follows the first (measured) and wraps to a new line if it won't fit.
+  let y = 20 + terms.length * 22 + 6;
   ctx.textAlign = 'left';
   ctx.fillStyle = d.threatened ? '#ff5e7a' : '#8592b8';
-  ctx.fillText(d.threatened ? '● threatened' : '○ safe', bx - 40, y);
-  addTip(panelTips, ctx, d.threatened ? '● threatened' : '○ safe', bx - 40, y);
+  const th = d.threatened ? '● threatened' : '○ safe';
+  ctx.fillText(th, bx, y);
+  addTip(panelTips, ctx, th, bx, y);
   ctx.fillStyle = d.split ? '#ffd24f' : '#8592b8';
   const st = d.split ? '● split attack!' : `walls ${d.walls}/4 · memory ${d.remembered}`;
-  ctx.fillText(st, bx + 50, y);
-  addTip(panelTips, ctx, st, bx + 50, y, d.split ? explain('split attack!') : '**walls**: map edges this bot has seen (of 4)\n**memory**: cells it remembers that are now off screen');
+  let sx = bx + ctx.measureText(th).width + 14;
+  if (sx + ctx.measureText(st).width > w - 4) { sx = bx; y += 16; }
+  ctx.fillText(st, sx, y);
+  addTip(panelTips, ctx, st, sx, y, d.split ? explain('split attack!') : '**walls**: map edges this bot has seen (of 4)\n**memory**: cells it remembers that are now off screen');
 }
 
 // food = pale blue (pellets are pastel), threat = red, prey = yellow, obstacle = virus green
@@ -323,12 +330,14 @@ function drawRadar(d: BrainRadar, w: number, h: number): void {
   ctx.font = '10px ui-sans-serif, system-ui, sans-serif';
   ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
   let ky = 2 * R + 22;
+  let kx = 6;
   d.channels.forEach((name, c) => {
     ctx.fillStyle = rgba(CHANNEL_RGB[c], 1);
-    ctx.fillRect(6 + c * 42, ky - 4, 8, 8);
+    ctx.fillRect(kx, ky - 4, 8, 8);
     ctx.fillStyle = '#aab6dc';
-    ctx.fillText(name.slice(0, 6), 17 + c * 42, ky);
-    addTip(panelTips, ctx, name.slice(0, 6), 17 + c * 42, ky, explain(name));
+    ctx.fillText(name, kx + 11, ky);
+    addTip(panelTips, ctx, name, kx + 11, ky, explain(name));
+    kx += 11 + ctx.measureText(name).width + 9;
   });
   ky += 15;
   d.globals.forEach((name, k) => {

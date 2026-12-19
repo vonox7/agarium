@@ -50,7 +50,7 @@ remembers: map edges only once seen, other players seen in the last few seconds,
 
 Two separate ideas:
 
-* An **algorithm** (`kind` in code) is the code that decides: `field`, `neural`, `radar`, `wanderer`, `random`.
+* An **algorithm** (`kind` in code) is the code that decides: `field`, `neural`, `radar`, `random`.
   Each has a named gene list.
 * A **strategy** is one set of weights (a genome) for an algorithm. The `field` algorithm ships with three
   hand-made strategies; the nets ship with default weights. Gene overrides (`coward{threat=20}`) and
@@ -61,7 +61,7 @@ Two separate ideas:
 | `field` | `hunter` (chases prey, splits onto it), `farmer` (eats food, avoids fights), `coward` (flees, hides under viruses) | weighted steering field: food, prey, threat, memory, virus, wall, hide, split-kill |
 | `neural` | default weights | tiny MLP 13 → 6 → 3 on the summed steering vectors + merge readiness (105 weights) |
 | `radar` | default weights | MLP 36 → 8 → 3 on an egocentric radar: 8 directions × {food, threat, prey, obstacle} + size, split shot, cells, merge ready (323 weights) |
-| `wanderer`, `random` | default | baselines |
+| `random` | default | baseline |
 
 `glutton` is accepted as an old name for `farmer`.
 

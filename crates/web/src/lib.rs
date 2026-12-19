@@ -48,11 +48,14 @@ const ROUND: [u8; SHAPE_N] = [255; SHAPE_N];
 /// Squash a cell's outline where it presses against neighbours, viruses or
 /// the map edge (a little like a water balloon). Purely visual, and every
 /// term is continuous in the positions, so shapes change smoothly.
-fn cell_shape(w: &World, i: usize, alpha: f32) -> [u8; SHAPE_N] {
+/// When another cell sinks deep inside (about to be eaten, or two cells
+/// sliding over each other) the outline wobbles a little, like jelly.
+fn cell_shape(w: &World, i: usize, alpha: f32, time: f32) -> [u8; SHAPE_N] {
     let b = &w.bodies[i];
     let c = b.prev.lerp(b.pos, alpha);
     let r = b.radius;
     let mut dent = [0.0f32; SHAPE_N];
+    let mut wobble = 0.0f32;
     let reach = r + w.grid.max_radius;
     w.grid.for_each(c - V2::new(reach, reach), c + V2::new(reach, reach), |j| {
         let o = &w.bodies[j];
@@ -67,6 +70,11 @@ fn cell_shape(w: &World, i: usize, alpha: f32) -> [u8; SHAPE_N] {
         }
         // Fade out when a smaller body sinks inside me (being eaten / hiding).
         let fade = if o.radius < r { smoothstep(r - o.radius, r - o.radius * 0.2, dist) } else { 1.0 };
+        if o.kind == Kind::Cell && b.kind == Kind::Cell {
+            // ...and wobble instead, more for deeper and for relatively bigger cells.
+            let depth_in = smoothstep(r + o.radius * 0.6, r - o.radius * 0.6, dist);
+            wobble = wobble.max(depth_in * (o.radius / r).min(1.0).sqrt());
+        }
         if fade <= 0.0 {
             return;
         }
@@ -95,10 +103,17 @@ fn cell_shape(w: &World, i: usize, alpha: f32) -> [u8; SHAPE_N] {
     });
     let ws = w.cfg.world_size;
     let mut f = [1.0f32; SHAPE_N];
+    // Wobble: two slow travelling waves, at most ~3.5% of the radius.
+    let amp = wobble * 0.035;
+    let seed = (i as u32 % 97) as f32;
     for k in 0..SHAPE_N {
         let a = k as f32 * std::f32::consts::TAU / SHAPE_N as f32;
         let u = V2::new(a.cos(), a.sin());
         let mut v = 1.0 - (dent[k].min(r * 0.12)) / r;
+        if amp > 0.0 {
+            let wave = 0.6 * (5.0 * a + time * 3.1 + seed).sin() + 0.4 * (3.0 * a - time * 2.3 + seed * 0.7).sin();
+            v -= amp * (0.5 + 0.5 * wave);
+        }
         // The wall is hard: the outline never crosses it.
         let mut t = f32::MAX;
         if u.x < -1e-4 { t = t.min(c.x / -u.x); }
@@ -154,7 +169,6 @@ fn strategy_color(s: &str) -> u32 {
         "neural" => rgb(0xa66cf5),
         "radar" => rgb(0xe8559e),
         "field" => rgb(0x2fbfae),
-        "wanderer" => rgb(0xa3abbd),
         "random" => rgb(0x737d92),
         other => {
             let h = other.bytes().fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
@@ -565,7 +579,7 @@ impl App {
             tmp.sort_by(|a, b| a.0.total_cmp(&b.0));
             for &(r, mut i, owner, kind, bi) in &tmp {
                 if kind != Kind::Ejected {
-                    i.shape = cell_shape(w, bi, alpha);
+                    i.shape = cell_shape(w, bi, alpha, (w.tick as f32 + alpha) / w.cfg.tick_rate as f32);
                 }
                 inst.push(i);
                 let rpx = r * s;

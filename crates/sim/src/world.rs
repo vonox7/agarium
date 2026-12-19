@@ -516,7 +516,7 @@ impl World {
 
     fn eat_bodies(&mut self) {
         let n = self.bodies.len();
-        let (ratio, vratio, overlap) = (self.cfg.eat_ratio, self.cfg.virus_eat_ratio, self.cfg.eat_overlap);
+        let (ratio, vratio, overlap, voverlap) = (self.cfg.eat_ratio, self.cfg.virus_eat_ratio, self.cfg.eat_overlap, self.cfg.virus_overlap);
         let mut pops = std::mem::take(&mut self.scratch);
         pops.clear();
         for a in 0..n {
@@ -541,18 +541,18 @@ impl World {
                             continue;
                         }
                         let d2 = (b.pos - apos).len2();
-                        let covered = |r: f32| {
-                            let t = ar - r * overlap;
+                        let covered = |r: f32, k: f32| {
+                            let t = ar - r * k;
                             t > 0.0 && d2 < t * t
                         };
                         let eat = match b.kind {
-                            Kind::Cell => b.owner != owner && am >= ratio * b.mass && covered(b.radius),
+                            Kind::Cell => b.owner != owner && am >= ratio * b.mass && covered(b.radius, overlap),
                             Kind::Ejected => {
                                 am >= ratio * b.mass
                                     && d2 < ar * ar
                                     && !(b.owner == owner && self.tick < b.split_tick + 8)
                             }
-                            Kind::Virus => am >= vratio * b.mass && covered(b.radius),
+                            Kind::Virus => am >= vratio * b.mass && covered(b.radius, voverlap),
                         };
                         if !eat {
                             continue;

@@ -32,7 +32,7 @@ pub fn evolve(o: &Opts) -> Result<(), String> {
     let seed: u64 = o.get("seed", 1)?;
     let out = o.str("out", "best.genome");
     let log_path = o.str("log", "evolve-log.csv");
-    let opponents = bots::parse_roster(&o.str("opponents", "hunter:30,farmer:30,coward:20,neural:10,wanderer:5,random:5"))?;
+    let opponents = bots::parse_roster(&o.str("opponents", "hunter:30,farmer:30,coward:20,neural:10,random:10"))?;
     let ticks = (minutes * 60.0 * Config::default().tick_rate as f64) as u32;
     let mut rng = Rng::new(seed ^ 0xE70_1E);
 

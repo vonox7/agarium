@@ -68,7 +68,9 @@ body.botsonly #seek, body.botsonly #btnRejoin { display: none; }
 #death button { font-size: 14px; padding: 8px 14px; }
 #paused { position: fixed; left: 50%; top: 20%; transform: translate(-50%, -50%); padding: 16px 28px; text-align: center; font-size: 22px; font-weight: 600; z-index: 4; }
 #paused .dim { font-size: 12px; font-weight: 400; color: var(--dim); margin-top: 6px; }
-button kbd { margin-left: 6px; background: rgba(0,0,0,.25); border-color: rgba(255,255,255,.18); }
+button kbd { background: rgba(0,0,0,.25); border-color: rgba(255,255,255,.18); line-height: 1.5; }
+/* Buttons with a key badge: label and badge centred as one group, on one line. */
+button:has(kbd) { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
 
 #bottombar { position: fixed; left: 50%; transform: translateX(-50%); bottom: 14px; display: flex; align-items: center; gap: 12px; padding: 7px 10px; max-width: calc(100vw - 28px); }
 body.mode-replay #bottombar { width: min(980px, calc(100vw - 28px)); }

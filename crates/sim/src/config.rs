@@ -77,7 +77,10 @@ config! {
     /// Eater mass must be >= this times the victim's mass.
     eat_ratio: f32 = 1.25,
     /// How far the victim must be covered: center distance < r_eater - r_victim * overlap.
-    eat_overlap: f32 = 0.4,
+    /// 0 = eaten as soon as its center is under the eater.
+    eat_overlap: f32 = 0.0,
+    /// The same for touching a virus (bigger cells pop on it).
+    virus_overlap: f32 = 0.4,
     virus_eat_ratio: f32 = 1.33,
     merge_base_secs: f32 = 20.0,
     merge_mass_secs: f32 = 0.02,
