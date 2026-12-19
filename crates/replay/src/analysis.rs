@@ -21,8 +21,10 @@ pub struct Analyzer {
     longest_life: Vec<u32>,
     /// strategy x strategy: eliminations (killer row, victim column).
     pub kill_matrix: Vec<u32>,
-    /// (tick, killer, victim, victim mass when its last cell was eaten)
-    pub kill_feed: Vec<(u32, u32, u32)>,
+    /// (tick, killer, victim, victim's peak mass in the life that ended)
+    pub kill_feed: Vec<(u32, u32, u32, f32)>,
+    /// Peak mass in the current life.
+    life_peak: Vec<f32>,
     pub stats: Vec<PlayerStats>,
     pub ticks: u32,
 }
@@ -70,6 +72,7 @@ impl Analyzer {
             longest_life: vec![0; n],
             kill_matrix: vec![0; ns * ns],
             kill_feed: Vec::new(),
+            life_peak: vec![0.0; n],
             stats: vec![PlayerStats::default(); n],
             ticks: 0,
         }
@@ -86,8 +89,9 @@ impl Analyzer {
                 self.longest_life[p] = self.longest_life[p].max(life_ticks);
                 if let Some(k) = killer {
                     self.kill_matrix[self.strat_of[k as usize] * ns + self.strat_of[p]] += 1;
-                    self.kill_feed.push((w.tick, k, player));
+                    self.kill_feed.push((w.tick, k, player, self.life_peak[p]));
                 }
+                self.life_peak[p] = 0.0;
             }
         }
         for (i, p) in w.players.iter().enumerate() {
@@ -96,6 +100,9 @@ impl Analyzer {
                 self.mass_sum[i] += p.mass as f64;
                 if p.mass > self.peak[i] {
                     self.peak[i] = p.mass;
+                }
+                if p.mass > self.life_peak[i] {
+                    self.life_peak[i] = p.mass;
                 }
             }
         }
@@ -297,11 +304,11 @@ impl Analyzer {
             s.push('}');
         }
         s.push_str("],\"kill_feed\":[");
-        for (k, &(t, a, b)) in self.kill_feed.iter().enumerate() {
+        for (k, &(t, a, b, m)) in self.kill_feed.iter().enumerate() {
             if k > 0 {
                 s.push(',');
             }
-            let _ = write!(s, "[{t},{a},{b}]");
+            let _ = write!(s, "[{t},{a},{b},{m:.0}]");
         }
         s.push_str("]}");
         s

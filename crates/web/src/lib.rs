@@ -8,7 +8,7 @@
 //! GPU upload straight from a view into wasm memory.
 
 use replay::analysis::json_string;
-use replay::{Analyzer, Match, ReplayData, ReplaySim};
+use replay::{Analyzer, Match, Recorder, ReplayData, ReplaySim};
 use sim::{Action, Agent, Config, Kind, V2, World, hsv};
 use std::cell::RefCell;
 use std::fmt::Write;
@@ -182,6 +182,8 @@ struct ReplayState {
     keyframes: Vec<ReplaySim>,
     pre: Option<(ReplaySim, Analyzer)>,
     report: String,
+    /// Statistics of the whole replay, kept so the match can continue live.
+    an: Option<Analyzer>,
 }
 
 enum Mode {
@@ -215,10 +217,15 @@ struct App {
     cam_ready: bool,
     /// Camera is sliding to a newly followed player.
     cam_glide: bool,
+    /// Followed player was alive last frame (a respawn glides instead of jumping).
+    focus_alive: bool,
+    /// Free camera easing toward this view (overview).
+    cam_target: Option<[f32; 3]>,
     follow: Option<u32>,
     mouse: V2,
     want_split: bool,
     want_eject: bool,
+    want_respawn: bool,
     strat_colors: Vec<u32>,
     sim_ms: f32,
     /// Replay mode: a fresh copy of the followed bot, fed the replayed
@@ -251,10 +258,13 @@ impl App {
             cam: [6000.0, 6000.0, 0.5],
             cam_ready: false,
             cam_glide: false,
+            focus_alive: false,
+            cam_target: None,
             follow: None,
             mouse: V2::ZERO,
             want_split: false,
             want_eject: false,
+            want_respawn: false,
             strat_colors: Vec::new(),
             sim_ms: 0.0,
             shadow: None,
@@ -277,12 +287,12 @@ impl App {
         self.paused = false;
     }
 
-    fn start_play(&mut self, seed: u64, roster: &str, think: u32) -> Result<(), String> {
+    fn start_play(&mut self, seed: u64, roster: &str, think: u32, human: bool) -> Result<(), String> {
         let strategies = bots::parse_roster(roster)?;
         if strategies.is_empty() {
             return Err("the roster is empty".into());
         }
-        let m = Match::with_bots(Config::default(), seed, &strategies, Some("You"), think);
+        let m = Match::with_bots(Config::default(), seed, &strategies, human.then_some("You"), think);
         let an = Analyzer::new(&m.info, m.world.cfg.tick_rate);
         self.strat_colors = m.info.iter().enumerate().map(|(i, p)| player_shade(strategy_color(&p.strategy), i)).collect();
         self.mode = Mode::Play(Box::new(PlayState { m, an }));
@@ -305,6 +315,7 @@ impl App {
             sim,
             data,
             report: String::new(),
+            an: None,
         }));
         self.speed = 1.0;
         self.reset_view();
@@ -332,7 +343,7 @@ impl App {
         if sim.done(&r.data) {
             an.finalize(&sim.world);
             r.report = an.json_report();
-            r.pre = None;
+            r.an = r.pre.take().map(|p| p.1);
             return 1.0;
         }
         sim.world.tick as f32 / r.data.end_tick.max(1) as f32
@@ -355,6 +366,38 @@ impl App {
         self.acc = 0.0;
     }
 
+    fn extend_live(&mut self) -> Result<(), String> {
+        let Mode::Replay(r) = &mut self.mode else { return Err("not watching a replay".into()) };
+        if r.data.players.iter().any(|p| p.human) {
+            return Err("only bot matches can continue live".into());
+        }
+        let Some(an) = r.an.take() else { return Err("the replay is still being analyzed".into()) };
+        // Continue from the replay's last tick.
+        let mut sim = r.sim.clone();
+        while !sim.done(&r.data) {
+            sim.step(&r.data)?;
+        }
+        let mut world = sim.world;
+        world.start_lives(10);
+        let agents = r
+            .data
+            .players
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let spec = bots::Spec { kind: p.kind.clone(), label: p.strategy.clone(), genome: p.genome.clone() };
+                bots::make_agent(&spec, r.data.seed ^ (i as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15))
+            })
+            .collect();
+        let recorder = Recorder::resume(&r.data, world.cfg.clone());
+        let m = Match::resume(world, r.data.players.clone(), agents, r.data.think_interval, recorder);
+        self.mode = Mode::Play(Box::new(PlayState { m, an }));
+        self.shadow = None;
+        self.acc = 0.0;
+        self.paused = false;
+        Ok(())
+    }
+
     fn tick_ms(&self) -> f32 {
         1000.0 / self.world().map_or(25, |w| w.cfg.tick_rate) as f32
     }
@@ -368,19 +411,27 @@ impl App {
                 if self.paused {
                     return 0;
                 }
-                self.acc += dt.min(250.0);
-                while self.acc >= tick_ms && n < 8 {
+                // Bots only (watching): playback speed applies, like in a replay.
+                let watch = !p.m.info.iter().any(|i| i.human);
+                let speed = if watch { self.speed } else { 1.0 };
+                let max_n = (8.0 * speed).ceil() as u32;
+                self.acc += dt.min(250.0) * speed;
+                while self.acc >= tick_ms && n < max_n {
                     let target = V2::new(self.cam[0], self.cam[1]) + self.mouse * (1.0 / self.cam[2]);
-                    let a = Action::toward(target).with_split(self.want_split).with_eject(self.want_eject);
+                    if p.m.info.first().is_some_and(|i| i.human) {
+                        let mut a = Action::toward(target).with_split(self.want_split).with_eject(self.want_eject);
+                        a.respawn = self.want_respawn;
+                        p.m.set_action(0, a);
+                    }
                     self.want_split = false;
                     self.want_eject = false;
-                    p.m.set_action(0, a);
+                    self.want_respawn = false;
                     p.m.step();
                     p.an.observe(&p.m.world);
                     self.acc -= tick_ms;
                     n += 1;
                 }
-                if n == 8 {
+                if n == max_n {
                     self.acc = 0.0;
                 }
             }
@@ -431,6 +482,8 @@ impl App {
         if let Some(w) = mode.world() {
             // --- camera
             let focus = self.follow.filter(|&f| (f as usize) < w.players.len() && w.players[f as usize].alive);
+            let was_alive = self.focus_alive;
+            self.focus_alive = focus.is_some();
             if let Some(f) = focus {
                 let pl = &w.players[f as usize];
                 let (mut c, mut m) = (V2::ZERO, 0.0);
@@ -441,6 +494,10 @@ impl App {
                 }
                 let half = w.view_half(f as usize);
                 let target_scale = (vh / (2.0 * half.y)).max(vw / (2.0 * half.x));
+                if !was_alive && self.cam_ready {
+                    // Respawned (or the followed player came back): slide, don't jump.
+                    self.cam_glide = true;
+                }
                 if m > 0.0 {
                     let c = c * (1.0 / m);
                     if self.cam_glide {
@@ -461,6 +518,15 @@ impl App {
                 let k = if self.cam_ready { (dt * 0.004).min(1.0) } else { 1.0 };
                 self.cam[2] += (target_scale - self.cam[2]) * k;
                 self.cam_ready = true;
+            } else if let Some(t) = self.cam_target {
+                let k = 1.0 - (-dt / 140.0).exp();
+                for j in 0..3 {
+                    self.cam[j] += (t[j] - self.cam[j]) * k;
+                }
+                if ((t[0] - self.cam[0]).abs() + (t[1] - self.cam[1]).abs()) * self.cam[2] < 0.5 && (t[2] / self.cam[2] - 1.0).abs() < 0.002 {
+                    self.cam = t;
+                    self.cam_target = None;
+                }
             } else if !self.cam_ready {
                 let ws = w.cfg.world_size;
                 self.cam = [ws * 0.5, ws * 0.5, vh / ws * 0.95];
@@ -565,14 +631,44 @@ impl App {
         }
         let mut top: Vec<(usize, f32)> = w.players.iter().enumerate().filter(|p| p.1.alive).map(|(i, p)| (i, p.mass)).collect();
         top.sort_by(|a, b| b.1.total_cmp(&a.1));
+        // Top 10, plus the human and the followed player wherever they are.
+        let human = match &self.mode {
+            Mode::Play(p) => p.m.info.iter().position(|i| i.human),
+            Mode::Replay(r) => r.data.players.iter().position(|i| i.human),
+            Mode::Idle => None,
+        };
+        let left = (0..w.players.len()).filter(|&i| !w.out_of_lives(i)).count();
+        let live_ext = matches!(&self.mode, Mode::Replay(r) if r.an.is_some() && !r.data.players.iter().any(|p| p.human));
+        let _ = write!(
+            s,
+            ",\"alive\":{},\"players\":{},\"lives\":{},\"left\":{left},\"can_extend\":{live_ext}",
+            top.len(),
+            w.players.len(),
+            w.cfg.max_lives
+        );
         s.push_str(",\"lb\":[");
-        for (k, (i, m)) in top.iter().take(10).enumerate() {
-            if k > 0 {
-                s.push(',');
+        let mut first = true;
+        for (k, &(i, m)) in top.iter().enumerate() {
+            if k < 10 || Some(i) == human || Some(i as u32) == self.follow {
+                if !first {
+                    s.push(',');
+                }
+                first = false;
+                let _ = write!(s, "[{i},{m:.0},{}]", k + 1);
             }
-            let _ = write!(s, "[{i},{m:.0}]");
         }
         s.push(']');
+        if let (Some(h), Mode::Play(_)) = (human, &self.mode) {
+            let p = &w.players[h];
+            let killer = p.last_eater.map(|k| json_string(&w.players[k as usize].name)).unwrap_or("null".into());
+            let killer_id = p.last_eater.map_or(-1, |k| k as i64);
+            let life = w.tick.saturating_sub(p.spawn_tick) as f32 / w.cfg.tick_rate as f32;
+            let _ = write!(
+                s,
+                ",\"human\":{{\"id\":{h},\"alive\":{},\"killer\":{killer},\"killer_id\":{killer_id},\"life\":{life:.1},\"kills\":{},\"deaths\":{}}}",
+                p.alive, p.stats.kills, p.stats.deaths
+            );
+        }
         if let Some(e) = &self.error {
             let _ = write!(s, ",\"error\":{}", json_string(e));
         }
@@ -672,10 +768,10 @@ pub extern "C" fn out_ptr() -> *const u8 {
 /// Starts a game against the roster written into `in_buf` (e.g. "200" or
 /// "hunter:40, radar:20"). Returns 1, or -(error length) with the message in out.
 #[unsafe(no_mangle)]
-pub extern "C" fn start_play(seed: u32, think: u32) -> i32 {
+pub extern "C" fn start_play(seed: u32, think: u32, human: u32) -> i32 {
     with(|a| {
         let spec = String::from_utf8_lossy(&std::mem::take(&mut a.inbuf)).into_owned();
-        match a.start_play(seed as u64, &spec, think.max(1)) {
+        match a.start_play(seed as u64, &spec, think.max(1), human != 0) {
             Ok(()) => 1,
             Err(e) => -(a.put(e) as i32),
         }
@@ -839,6 +935,7 @@ pub extern "C" fn follow(id: i32) {
             a.cam_glide = true;
         }
         a.follow = next;
+        a.cam_target = None;
         if a.follow.is_none() {
             a.cam_ready = true;
         }
@@ -854,6 +951,7 @@ pub extern "C" fn pick(px: f32, py: f32, vw: f32, vh: f32) -> i32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn pan(dx: f32, dy: f32) {
     with(|a| {
+        a.cam_target = None;
         a.cam[0] -= dx / a.cam[2];
         a.cam[1] -= dy / a.cam[2];
     });
@@ -863,12 +961,41 @@ pub extern "C" fn pan(dx: f32, dy: f32) {
 #[unsafe(no_mangle)]
 pub extern "C" fn zoom(f: f32, ox: f32, oy: f32) {
     with(|a| {
+        a.cam_target = None;
         let s0 = a.cam[2];
         let s1 = (s0 * f).clamp(0.02, 4.0);
         a.cam[0] += ox / s0 - ox / s1;
         a.cam[1] += oy / s0 - oy / s1;
         a.cam[2] = s1;
     });
+}
+
+/// Free camera that glides out to show the whole map.
+#[unsafe(no_mangle)]
+pub extern "C" fn overview(vw: f32, vh: f32) {
+    with(|a| {
+        let Some(ws) = a.world().map(|w| w.cfg.world_size) else { return };
+        a.follow = None;
+        a.cam_glide = false;
+        a.cam_ready = true;
+        a.cam_target = Some([ws * 0.5, ws * 0.5, vw.min(vh) / ws * 0.92]);
+    });
+}
+
+/// Bot replay at its end: keep the match going live, with 10 lives per bot
+/// from now on, until one player is left. Returns 1, or -(error length).
+#[unsafe(no_mangle)]
+pub extern "C" fn extend_live() -> i32 {
+    with(|a| match a.extend_live() {
+        Ok(()) => 1,
+        Err(e) => -(a.put(e) as i32),
+    })
+}
+
+/// Human player: come back after being eaten (recorded in the replay).
+#[unsafe(no_mangle)]
+pub extern "C" fn respawn() {
+    with(|a| a.want_respawn = true);
 }
 
 #[unsafe(no_mangle)]

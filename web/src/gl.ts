@@ -22,17 +22,34 @@ float gridLine(vec2 w, float step, float s) {
 void main() {
   vec2 px = vec2(gl_FragCoord.x, u_view.y - gl_FragCoord.y);
   vec2 w = u_cam.xy + (px - u_view * 0.5) / u_cam.z;
-  float inside = step(0.0, w.x) * step(0.0, w.y) * step(w.x, u_world) * step(w.y, u_world);
-  vec2 uv = w / u_world;
+  // The wall, in screen pixels: its edges are placed relative to the camera so
+  // there is no large-coordinate rounding, and every edge is anti-aliased
+  // (a hard step() here made the border shimmer while the camera moved).
+  vec2 lo = (vec2(0.0) - u_cam.xy) * u_cam.z + u_view * 0.5;
+  vec2 hi = (vec2(u_world) - u_cam.xy) * u_cam.z + u_view * 0.5;
+  vec2 q = min(px - lo, hi - px);           // > 0 inside along each axis
+  float sd = min(q.x, q.y);                 // signed distance to the wall, px (inside > 0)
+  vec2 qo = max(-q, 0.0);
+  float outd = length(qo);                  // true distance outside (round corners)
+  float inside = smoothstep(-0.75, 0.75, sd);
+
+  vec2 uv = clamp(w / u_world, 0.0, 1.0);
   vec3 base = mix(vec3(0.030, 0.040, 0.085), vec3(0.045, 0.035, 0.090), uv.x * 0.6 + uv.y * 0.4);
   float fine = gridLine(w, 100.0, u_cam.z) * smoothstep(0.04, 0.18, u_cam.z);
   float coarse = gridLine(w, 1000.0, u_cam.z);
   vec3 c = base + vec3(0.05, 0.07, 0.13) * fine + vec3(0.05, 0.08, 0.15) * coarse;
-  // glowing border
-  float d = min(min(w.x, w.y), min(u_world - w.x, u_world - w.y)) * u_cam.z;
-  c += vec3(0.25, 0.55, 0.9) * exp(-abs(d) / 6.0) * 0.8;
-  vec3 outside = vec3(0.012, 0.014, 0.028) + vec3(0.04, 0.08, 0.16) * exp(-abs(d) / 60.0);
-  o = vec4(mix(outside, c, inside), 1.0);
+  // Soft glow just inside the wall.
+  c += vec3(0.20, 0.45, 0.85) * exp(-max(sd, 0.0) / 18.0) * 0.35;
+
+  // Outside: darker, with faint diagonal hatching that says "out of bounds".
+  float hatch = smoothstep(0.35, 0.5, abs(fract((w.x + w.y) * u_cam.z / 14.0) - 0.5)) * 0.5;
+  vec3 outside = vec3(0.010, 0.012, 0.024) + vec3(0.02, 0.03, 0.06) * hatch + vec3(0.05, 0.10, 0.20) * exp(-outd / 40.0);
+  vec3 col = mix(outside, c, inside);
+
+  // The wall line itself: 2.5 px, anti-aliased on both sides.
+  float line = 1.0 - smoothstep(1.25 - 0.75, 1.25 + 0.75, abs(sd));
+  col = mix(col, vec3(0.45, 0.75, 1.0), line * 0.9);
+  o = vec4(col, 1.0);
 }`;
 
 const C_VS = `#version 300 es

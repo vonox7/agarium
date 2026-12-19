@@ -11,71 +11,109 @@
 <canvas id="txt"></canvas>
 
 <div id="hud" class="hidden">
-  <div id="statsbox" class="panel"><div id="stats"></div><div id="perf"></div></div>
-  <div id="lb" class="panel"><h3>Leaderboard</h3><ol></ol><div id="slegend" class="hidden"></div></div>
-  <canvas id="minimap" width="180" height="180" data-tip="**Minimap**&#10;The whole map. White box = what is on screen.&#10;In replays, **click** to look there."></canvas>
+  <div id="statsbox" class="panel"><div id="stats"></div></div>
+  <div id="perf" class="panel hidden"></div>
+  <div id="lb" class="panel"><h3>Leaderboard <span id="lbHead" data-tip="**Lives**&#10;Each bot has 10 lives in a live match.&#10;Players out of lives don't come back:&#10;the last one left wins."></span></h3><div id="lbList"></div><div id="slegend" class="hidden"></div></div>
+  <canvas id="minimap" width="180" height="180" data-tip="**Minimap**&#10;The whole map. White box = what is on screen.&#10;**Click** to look there (when watching)."></canvas>
   <div id="brain" class="panel hidden"><div class="btitle"></div><canvas></canvas></div>
   <div id="topbar">
     <label class="chk" data-tip="**Intents**&#10;A small arrow on each cell pointing where its player steers the mouse.&#10;Key `I`"><input type="checkbox" id="showIntents" checked> Intents</label>
-    <button id="btnHelp" data-tip="**Help**&#10;What everything on screen means, and the controls.&#10;Key `H`">?</button>
+    <button id="btnPause" class="play-only icon" data-tip="**Pause**&#10;Key `P`">⏸</button>
+    <button id="btnHelp" class="icon" data-tip="**Help**&#10;What everything on screen means, and the controls.&#10;Key `H`">?</button>
     <button id="btnReport" data-tip="**Report**&#10;Charts and stats: who grew, who ate whom.&#10;Key `R`">Report</button>
-    <button id="btnSave" class="play-only" data-tip="**Save replay**&#10;Download this game as a .agarium file.&#10;Every move is stored; it replays exactly.">Save replay</button>
-    <button id="btnWatch" class="play-only" data-tip="**Watch replay**&#10;Stop playing and watch this game so far, with analysis.">Watch replay</button>
-    <button id="btnMenu">Menu</button>
+    <button id="btnMenu" data-tip="**Menu**&#10;New game, replays, save this game.&#10;Key `Esc`">Menu</button>
   </div>
-  <div id="death" class="panel hidden"></div>
-  <div id="replaybar" class="panel replay-only">
-    <button id="btnPlay" data-tip="**Pause / play**&#10;Key `Space` · `←` `→` jump 5 s">⏸</button>
-    <span id="time">0:00 / 0:00</span>
-    <input type="range" id="seek" min="0" max="100" value="0">
-    <select id="speed" data-tip="**Playback speed**">
-      <option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option>
-      <option value="2">2×</option><option value="4">4×</option><option value="8">8×</option>
-      <option value="16">16×</option><option value="32">32×</option><option value="64">64×</option>
-    </select>
-    <span id="following"></span>
-    <button id="btnFree" data-tip="**Free camera**&#10;Stop following.&#10;**Drag** to pan · **scroll** to zoom · **click** a cell to follow it">Free camera</button>
+  <div id="death" class="panel hidden">
+    <div class="dtitle"></div>
+    <div class="dsub"></div>
+    <div class="dbtns">
+      <button id="btnRetry" class="primary" data-tip="**Play again**&#10;Respawn as a small cell in this same game.">Play again <kbd>Enter</kbd></button>
+      <button id="btnGiveUp" data-tip="**Watch the bots**&#10;Stay out and follow the bots instead.&#10;You can jump back in any time.">Watch the bots <kbd>F</kbd></button>
+    </div>
+  </div>
+  <div id="winner" class="panel hidden">
+    <div class="dtitle"></div>
+    <div class="dsub"></div>
+    <div class="dbtns"><button id="btnWinReport" class="primary">Report <kbd>R</kbd></button><button id="btnWinClose">Keep watching</button></div>
+  </div>
+  <div id="paused" class="panel hidden">Paused<div class="dim"><kbd>P</kbd> resume · <kbd>Esc</kbd> menu</div></div>
+  <div id="bottombar" class="panel">
+    <div id="replayCtl" class="replay-only">
+      <button id="btnPlay" class="icon" data-tip="**Pause / play**&#10;Key `Space` · `←` `→` jump 5 s">⏸</button>
+      <span id="time">0:00 / 0:00</span>
+      <input type="range" id="seek" min="0" max="100" value="0">
+      <select id="speed" data-tip="**Playback speed**">
+        <option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option>
+        <option value="2">2×</option><option value="4">4×</option><option value="8">8×</option>
+        <option value="16">16×</option><option value="32">32×</option><option value="64">64×</option>
+      </select>
+      <button id="btnExtend" class="primary hidden" data-tip="**Keep it going**&#10;When the recording ends, the bots carry on playing live.&#10;From then on every bot has **10 lives**:&#10;the last one left wins.">Keep it going ∞</button>
+    </div>
+    <div id="camCtl" class="seg" data-tip="**Camera**&#10;**Click** a cell or a leaderboard row to follow it.&#10;**Drag** to pan, **scroll** to zoom.">
+      <button data-cam="leader" data-tip="**Follow the leader**&#10;The camera stays on whoever is biggest.&#10;Key `L`">Leader</button>
+      <button data-cam="player" id="camPlayer" data-tip="**Follow this player**&#10;Key `F`"></button>
+      <button data-cam="map" data-tip="**Whole map**&#10;Zoom out to see everything.&#10;Key `M`">Whole map</button>
+    </div>
+    <button id="btnRejoin" class="primary play-only" data-tip="**Play again**&#10;Respawn as a small cell.">Play again <kbd>Enter</kbd></button>
   </div>
   <div id="legend" class="panel hidden">
     <button id="btnCloseLegend" class="close small">✕</button>
     <h3>What's what</h3>
     <div class="lg"><svg viewBox="-12 -12 24 24"><circle r="10" fill="#ffd24f" stroke="#a88a2f" stroke-width="2"/></svg><div><b>Cell</b> — a player. Eat cells at least 25% smaller than you by covering them; avoid bigger ones. Bigger = slower.</div></div>
-    <div class="lg"><svg viewBox="-12 -12 24 24"><circle r="4" fill="#5effa1"/></svg><div><b>Pellet</b> — food, +1 mass. Respawns constantly.</div></div>
+    <div class="lg"><svg viewBox="-12 -12 24 24"><circle r="4" fill="#a8e6c1"/></svg><div><b>Pellet</b> — food, +0.5 mass. Respawns constantly.</div></div>
     <div class="lg"><svg viewBox="-12 -12 24 24"><path d="M0-11 L2.5-6 8-8 6-2.5 11 0 6 2.5 8 8 2.5 6 0 11 -2.5 6 -8 8 -6 2.5 -11 0 -6-2.5 -8-8 -2.5-6Z" fill="#3fe57a" stroke="#1d7a3c"/></svg><div><b>Virus</b> — spiky hazard. Cells over 133 mass that touch it burst into up to 16 pieces; smaller cells can hide under it. Feed it 7 ejected blobs and it shoots a new virus.</div></div>
     <div class="lg"><svg viewBox="-12 -12 24 24"><circle r="6" fill="#ff9f43" stroke="#a35f22" stroke-width="2"/></svg><div><b>Ejected mass</b> — blobs shot out with W. Anyone can eat them; use them to feed viruses.</div></div>
     <div class="lg"><svg viewBox="-12 -12 24 24"><circle r="10" fill="none" stroke="#fff" stroke-width="2"/></svg><div><b>White rim</b> — the player the camera follows.</div></div>
     <h3>Controls</h3>
-    <div class="keys play-only"><span><kbd>Mouse</kbd> move</span><span><kbd>Space</kbd> split</span><span><kbd>W</kbd> eject</span></div>
-    <div class="keys replay-only"><span><kbd>Click</kbd> follow</span><span><kbd>Drag</kbd> pan</span><span><kbd>Wheel</kbd> zoom</span><span><kbd>Space</kbd> pause</span><span><kbd>← →</kbd> ±5 s</span></div>
-    <div class="keys"><span><kbd>R</kbd> report</span><span><kbd>I</kbd> intent arrows</span><span><kbd>H</kbd> this help</span><span><kbd>Esc</kbd> menu</span></div>
+    <div class="keys play-only"><span><kbd>Mouse</kbd> move</span><span><kbd>Space</kbd> split</span><span><kbd>W</kbd> eject</span><span><kbd>P</kbd> pause</span></div>
+    <div class="keys replay-only"><span><kbd>Space</kbd> pause</span><span><kbd>← →</kbd> ±5 s</span></div>
+    <div class="keys"><span><kbd>Click</kbd> follow</span><span><kbd>Drag</kbd> pan</span><span><kbd>Wheel</kbd> zoom</span><span><kbd>L</kbd> leader</span><span><kbd>M</kbd> whole map</span></div>
+    <div class="keys"><span><kbd>R</kbd> report</span><span><kbd>I</kbd> intent arrows</span><span><kbd>H</kbd> this help</span><span><kbd>D</kbd> performance</span><span><kbd>Esc</kbd> menu</span></div>
   </div>
 </div>
 
 <div id="menu" class="modal">
-  <div class="card">
+  <div class="card start">
     <h1>Agarium</h1>
-    <p class="sub">Eat or be eaten. You against a crowd of bot strategies.</p>
-    <div class="row col">
-      <label><span class="tt" data-tip="**Opponents**&#10;A number = that many bots in the default mix.&#10;Or a list of strategies with counts:&#10;`hunter:40, radar:30`&#10;Override genes in braces:&#10;`coward{threat=20}:20`">Opponents</span> <input type="text" id="roster" value="200" spellcheck="false" autocomplete="off"></label>
-      <div class="hint">Add:</div>
-      <div id="presets" class="chips">
-        <button data-p="default">default mix</button>
-        <span class="chipgroup"><b data-algo="field">field</b><button data-p="hunter">hunter</button><button data-p="farmer">farmer</button><button data-p="coward">coward</button></span>
-        <span class="chipgroup"><b data-algo="neural">nets</b><button data-p="neural">neural</button><button data-p="radar">radar</button></span>
-        <span class="chipgroup"><b data-algo="baseline">baselines</b><button data-p="wanderer">wanderer</button><button data-p="random">random</button></span>
+    <p class="sub">Eat smaller cells, run from bigger ones. You against a crowd of bots, each running its own AI strategy.</p>
+    <div id="mGame" class="hidden">
+      <div class="mrow">
+        <button id="btnResume" class="primary big">Resume <kbd>Esc</kbd></button>
+        <button id="btnNew" class="big" data-tip="**New game**&#10;Start over on a fresh map.">New game</button>
+      </div>
+      <div class="mrow small">
+        <span class="hint">This game:</span>
+        <button id="btnWatch" class="play-only" data-tip="**Watch replay**&#10;Replay this game from the start, with analysis and bot brains.">Watch replay</button>
+        <button id="btnSave" class="play-only" data-tip="**Save replay**&#10;Download this game as a .agarium file.&#10;Every move is stored; it replays exactly.">Save replay</button>
+        <button id="btnMReport" data-tip="**Report**&#10;Charts and stats for this game.&#10;Key `R`">Report</button>
       </div>
     </div>
-    <div class="row">
-      <label data-tip="**Seed**&#10;Same seed + same opponents = the same map and the same bot decisions.">Seed <input type="number" id="seed" value="1"></label>
-      <label data-tip="**Bot think interval**&#10;Bots decide every N ticks (25 ticks = 1 s).&#10;Higher = cheaper, but slower reactions.">Bot think interval <input type="number" id="think" value="3" min="1" max="25"></label>
+    <div id="mStart">
+      <button id="btnStart" class="primary big" data-tip="**Play**&#10;You against the bots.">Play <kbd>Enter</kbd></button>
+      <div class="controls"><span><kbd>Mouse</kbd> move</span><span><kbd>Space</kbd> split</span><span><kbd>W</kbd> shoot mass</span><span><kbd>P</kbd> pause</span></div>
     </div>
-    <div class="row">
-      <button id="btnStart" class="primary" data-tip="**Play**&#10;You against the bots. Mouse to move, `Space` split, `W` eject.">Play</button>
-      <button id="btnResume" class="hidden">Resume</button>
-      <button id="btnSample" data-tip="**Watch a bot match**&#10;A 4-minute game with only bots, with full analysis.">Watch a bot match</button>
-      <label class="button" data-tip="**Open replay**&#10;Load a .agarium file saved from a game or made with `agarium run`.&#10;You can also drop it anywhere on the page.">Open replay… <input type="file" id="file" accept=".agarium" hidden></label>
+    <div class="paths">
+      <button id="btnSample" class="path"><b>Watch a bot match</b><span>4 minutes, bots only. See how each strategy thinks, then compare them in charts.</span></button>
+      <label class="path button"><b>Open a replay</b><span>A .agarium file from a game or from <code>agarium run</code>. Or drop it anywhere.</span><input type="file" id="file" accept=".agarium" hidden></label>
     </div>
+    <details id="custom">
+      <summary>Custom game <span class="hint">opponents, seed, bot speed</span></summary>
+      <div class="row col">
+        <label><span class="tt" data-tip="**Opponents**&#10;A number = that many bots in the default mix.&#10;Or a list of strategies with counts:&#10;`hunter:40, radar:30`&#10;Override genes in braces:&#10;`coward{threat=20}:20`">Opponents</span> <input type="text" id="roster" value="200" spellcheck="false" autocomplete="off"></label>
+        <div id="presets" class="chips">
+          <button data-p="default">default mix</button>
+          <span class="chipgroup"><b data-algo="field">field</b><button data-p="hunter">hunter</button><button data-p="farmer">farmer</button><button data-p="coward">coward</button></span>
+          <span class="chipgroup"><b data-algo="neural">nets</b><button data-p="neural">neural</button><button data-p="radar">radar</button></span>
+          <span class="chipgroup"><b data-algo="baseline">baselines</b><button data-p="wanderer">wanderer</button><button data-p="random">random</button></span>
+        </div>
+      </div>
+      <div class="row">
+        <label data-tip="**Seed**&#10;Same seed + same opponents = the same map and the same bot decisions.">Seed <input type="number" id="seed" value="1"></label>
+        <label data-tip="**Bot think interval**&#10;Bots decide every N ticks (25 ticks = 1 s).&#10;Higher = cheaper, but slower reactions.">Bot think interval <input type="number" id="think" value="3" min="1" max="25"></label>
+      </div>
+    </details>
     <p id="menuErr" class="err"></p>
+    <footer><a href="https://github.com/vonox7/agarium" target="_blank" rel="noopener">Source on GitHub</a> · train your own bots with the <code>agarium</code> CLI</footer>
   </div>
 </div>
 

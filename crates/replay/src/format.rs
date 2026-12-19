@@ -6,12 +6,12 @@
 //! freely without breaking old replays. State checksums are stored every few
 //! seconds so a desync is detected right where it happens.
 //!
-//! File layout: `b"AGARIUM" 0x03`, u32 payload length, deflate(payload).
+//! File layout: `b"AGARIUM" 0x04`, u32 payload length, deflate(payload).
 
 use crate::codec::{R, Reader, Writer};
 use sim::{Action, Config, World};
 
-const MAGIC: &[u8; 8] = b"AGARIUM\x03";
+const MAGIC: &[u8; 8] = b"AGARIUM\x04";
 pub const CHECKSUM_EVERY: u32 = 250;
 
 #[derive(Clone, Debug)]
@@ -49,8 +49,11 @@ impl ReplayData {
     }
 
     pub fn decode(bytes: &[u8]) -> R<ReplayData> {
-        if bytes.len() < 12 || &bytes[..8] != MAGIC {
+        if bytes.len() < 12 || &bytes[..7] != &MAGIC[..7] {
             return Err("not a replay file (bad magic)".into());
+        }
+        if bytes[7] != MAGIC[7] {
+            return Err("this replay was made by an older version of Agarium and can't be replayed with today's rules".into());
         }
         let payload = miniz_oxide::inflate::decompress_to_vec(&bytes[12..]).map_err(|e| format!("inflate: {e:?}"))?;
         let mut r = Reader::new(&payload);
@@ -96,7 +99,7 @@ fn decode_stream(stream: &[u8], n_players: usize) -> R<Vec<Entry>> {
             let flags = r.u8()?;
             let tx = (pl.tx as i64 + r.zig()?) as i16;
             let ty = (pl.ty as i64 + r.zig()?) as i16;
-            let action = Action { tx, ty, split: flags & 1 != 0, eject: flags & 2 != 0 };
+            let action = Action { tx, ty, split: flags & 1 != 0, eject: flags & 2 != 0, respawn: flags & 4 != 0 };
             *pl = action;
             out.push(Entry { tick, player, action });
         }
@@ -149,22 +152,44 @@ impl Recorder {
         if self.changed.is_empty() {
             return;
         }
+        let changed = std::mem::take(&mut self.changed);
+        self.write_group(tick, changed.iter().map(|&i| (i, actions[i as usize])), changed.len());
+        self.changed = changed;
+    }
+
+    /// Append one tick's action changes (players in ascending order).
+    fn write_group(&mut self, tick: u32, items: impl Iterator<Item = (u32, Action)>, count: usize) {
         let w = &mut self.stream;
         w.var((tick - self.last_tick) as u64);
-        w.var(self.changed.len() as u64);
+        w.var(count as u64);
         let mut prev = 0u32;
-        for (k, &i) in self.changed.iter().enumerate() {
+        for (k, (i, a)) in items.enumerate() {
             w.var(if k == 0 { i } else { i - prev } as u64);
             prev = i;
-            let a = actions[i as usize];
             let l = &mut self.last[i as usize];
-            w.u8(a.split as u8 | (a.eject as u8) << 1);
+            w.u8(a.split as u8 | (a.eject as u8) << 1 | (a.respawn as u8) << 2);
             w.zig(a.tx as i64 - l.tx as i64);
             w.zig(a.ty as i64 - l.ty as i64);
             // One-shot flags are cleared after the tick, mirror that here.
-            *l = Action { split: false, eject: false, ..a };
+            *l = Action { split: false, eject: false, respawn: false, ..a };
         }
         self.last_tick = tick;
+    }
+
+    /// Continue recording after a finished replay: the new file holds the old
+    /// game plus whatever comes next. `cfg` may add rules that only start later
+    /// (such as `lives_from_tick`), so the old part still replays the same.
+    pub fn resume(data: &ReplayData, cfg: Config) -> Self {
+        let mut r = Recorder::new(data.seed, cfg, data.think_interval, data.players.clone());
+        let mut i = 0;
+        while i < data.entries.len() {
+            let t = data.entries[i].tick;
+            let j = i + data.entries[i..].iter().take_while(|e| e.tick == t).count();
+            r.write_group(t, data.entries[i..j].iter().map(|e| (e.player, e.action)), j - i);
+            i = j;
+        }
+        r.checksums = data.checksums.clone();
+        r
     }
 
     /// Encode everything recorded so far; `end_tick` is the world's current tick.
@@ -219,7 +244,13 @@ pub struct ReplaySim {
 impl ReplaySim {
     pub fn new(data: &ReplayData) -> Self {
         ReplaySim {
-            world: World::new(data.cfg.clone(), data.seed, &data.names()),
+            world: {
+                let mut w = World::new(data.cfg.clone(), data.seed, &data.names());
+                for (pl, info) in w.players.iter_mut().zip(&data.players) {
+                    pl.manual_respawn = info.human;
+                }
+                w
+            },
             actions: vec![Action::default(); data.players.len()],
             cursor: 0,
             ck_cursor: 0,
@@ -257,6 +288,7 @@ impl ReplaySim {
         for a in &mut self.actions {
             a.split = false;
             a.eject = false;
+            a.respawn = false;
         }
         Ok(())
     }

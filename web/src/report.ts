@@ -30,17 +30,17 @@ export function renderReport(el: HTMLElement, R: Report, players: PlayerMeta[], 
 
   el.innerHTML = `
     <h2>Match report</h2>
-    <div class="hint">${fmtTime(R.ticks / R.tick_rate)} played · ${R.agents.length} players · ${R.strategies.length} strategies · click players to follow${actions.seek ? ', click eliminations to jump there' : ''}</div>
+    <div class="hint">${fmtTime(R.ticks / R.tick_rate)} played · ${R.agents.length} players · ${R.strategies.length} strategies</div>
     <div class="kpis">
       ${kpi('Dominant strategy', `${dot(scolor[winner.name])}${esc(winner.name)}`, `${(winner.mass_share * 100).toFixed(1)}% of all mass on average`)}
-      ${kpi('Biggest cell', fmt(topPeak.peak), `${esc(topPeak.name)} · ${esc(topPeak.strategy)}`)}
-      ${kpi('Longest survivor', fmtTime(longest.longest_life_s), `${esc(longest.name)} · ${esc(longest.strategy)}`)}
+      ${kpi('Biggest player', fmt(topPeak.peak), who(topPeak))}
+      ${kpi('Longest life', fmtTime(longest.longest_life_s), who(longest))}
       ${human ? kpi('You', fmt(human.peak) + ' peak', `${human.kills} kills · ${human.deaths} deaths · rank #${1 + R.agents.filter((a) => a.avg_mass > human.avg_mass).length} by avg mass`) : kpi('Eliminations', totalKills, `${(totalKills / (R.ticks / R.tick_rate / 60)).toFixed(1)} per minute`)}
     </div>
 
     <h3>Strategies</h3>
     <table class="strat">
-      <tr><th data-tip="**Algorithm**: the code that decides.\n**Strategy**: one set of weights for it.">Algorithm · strategy</th><th>Bots</th><th style="width:28%">Avg share of total mass</th><th>Avg mass</th><th>Avg peak</th><th>Best</th><th>Kills</th><th>Deaths</th><th>K/D</th><th>Avg life</th><th>Pellets/min</th></tr>
+      <tr><th data-tip="**Algorithm**: the code that decides.\n**Strategy**: one set of weights for it.">Algorithm · strategy</th><th>Bots</th><th style="width:28%" data-tip="**Share of all mass**&#10;Of all the mass held by players, how much this strategy's bots held, averaged over the game.&#10;The fairest single score: it is not inflated by bot count alone.">Avg share of total mass</th><th data-tip="**Average mass**&#10;Per bot, over the whole game. Time spent dead counts as 0.">Avg mass</th><th data-tip="**Average peak**&#10;The biggest each bot ever got, averaged.">Avg peak</th><th data-tip="**Best**&#10;The biggest any of these bots got.">Best</th><th data-tip="**Kills**&#10;Players eaten completely.">Kills</th><th data-tip="**Deaths**&#10;Times eaten completely.">Deaths</th><th data-tip="**K/D**&#10;Kills per death.">K/D</th><th data-tip="**Average life**&#10;From spawn until eaten (or the end of the game).">Avg life</th><th data-tip="**Pellets per minute**&#10;How busy the bots were farming food.">Pellets/min</th></tr>
       ${strats.map((s) => `<tr>
         <td data-tip="${esc(strategyTip(s.name, algoOf[s.name]))}">${dot(scolor[s.name])}${algoOf[s.name] && algoOf[s.name] !== s.name ? `<span class="sub">${esc(algoOf[s.name])} · </span>` : ''}${esc(s.name)}</td><td>${s.count}</td>
         <td><div class="sbar"><div style="width:${(s.mass_share / maxShare) * 100}%;background:${scolor[s.name]}"></div><span>${(s.mass_share * 100).toFixed(1)}%</span></div></td>
@@ -62,7 +62,7 @@ export function renderReport(el: HTMLElement, R: Report, players: PlayerMeta[], 
     <h3>Players</h3>
     <div class="scroll"><table id="agents"></table></div>
 
-    <h3>Biggest eliminations</h3>
+    <h3>Biggest players eaten <span class="sub">${actions.seek ? 'click one to watch it happen' : 'click one to follow the eater'}</span></h3>
     <div class="feed" id="feed"></div>
   `;
 
@@ -74,9 +74,9 @@ export function renderReport(el: HTMLElement, R: Report, players: PlayerMeta[], 
 
   // --- top players
   const top = [...R.agents].sort((a, b) => b.peak - a.peak).slice(0, 10);
-  lineChart(q('#cTop'), top.map((a) => a.series), top.map((a) => css(players[a.id]?.color ?? 0xffffff)), top.map((a) => `${a.name} (${a.strategy})`), secsPerSample);
+  lineChart(q('#cTop'), top.map((a) => a.series), top.map((a) => css(players[a.id]?.scolor ?? 0xffffff)), top.map((a) => `${a.name} (${a.strategy})`), secsPerSample);
   const lt = q('#lTop');
-  lt.innerHTML = top.map((a) => `<span class="click" data-id="${a.id}">${dot(css(players[a.id]?.color ?? 0xffffff))}${esc(a.name)}</span>`).join('');
+  lt.innerHTML = top.map((a) => `<span class="click" data-id="${a.id}">${dot(css(players[a.id]?.scolor ?? 0xffffff))}${esc(a.name)}</span>`).join('');
   lt.onclick = (e) => { const s = (e.target as HTMLElement).closest<HTMLElement>('[data-id]'); if (s) actions.follow(+s.dataset.id!); };
 
   // --- kill matrix heatmap
@@ -100,7 +100,7 @@ export function renderReport(el: HTMLElement, R: Report, players: PlayerMeta[], 
   // --- agents table
   type Col = [string, string, (a: AgentStats) => string | number];
   const cols: Col[] = [
-    ['name', 'Player', (a) => `${dot(css(players[a.id]?.color ?? 0xffffff))}${esc(a.name)}`],
+    ['name', 'Player', (a) => `${dot(css(players[a.id]?.scolor ?? 0xffffff))}${esc(a.name)}`],
     ['strategy', 'Strategy', (a) => `${dot(scolor[a.strategy])}${esc(a.strategy)}`],
     ['series', 'Mass over time', (a) => sparkline(a.series, scolor[a.strategy])],
     ['peak', 'Peak', (a) => fmt(a.peak)],
@@ -140,10 +140,11 @@ export function renderReport(el: HTMLElement, R: Report, players: PlayerMeta[], 
 
   // --- kill feed: biggest victims first
   const feed = q('#feed');
-  const peakOf = (id: number) => R.agents[id]?.peak ?? 0;
-  const kills = [...R.kill_feed].sort((a, b) => peakOf(b[2]) - peakOf(a[2])).slice(0, 14);
-  feed.innerHTML = kills.length ? kills.map(([t, k, v]) =>
-    `<div data-t="${t}" data-k="${k}"><span class="time">${fmtTime(t / R.tick_rate)}</span>${dot(css(players[k]?.color ?? 0))}<b>${esc(R.agents[k].name)}</b> <span class="sub">${esc(R.agents[k].strategy)}</span> ate ${dot(css(players[v]?.color ?? 0))}<b>${esc(R.agents[v].name)}</b> <span class="sub">${esc(R.agents[v].strategy)} · peak ${fmt(peakOf(v))}</span></div>`).join('')
+  // Biggest victims first, by how big they were in the life that ended.
+  const kills = [...R.kill_feed].sort((a, b) => b[3] - a[3]).slice(0, 14);
+  const pl = (id: number) => `${dot(css(players[id]?.scolor ?? 0))}<b>${esc(R.agents[id].name)}</b>`;
+  feed.innerHTML = kills.length ? kills.map(([t, k, v, m]) =>
+    `<div data-t="${t}" data-k="${k}"><span class="time">${fmtTime(t / R.tick_rate)}</span>${pl(k)} ate ${pl(v)} <span class="sub">which had reached ${fmt(m)}</span></div>`).join('')
     : '<div class="sub">No eliminations yet.</div>';
   feed.onclick = (e) => {
     const d = (e.target as HTMLElement).closest<HTMLElement>('[data-t]');
@@ -151,6 +152,11 @@ export function renderReport(el: HTMLElement, R: Report, players: PlayerMeta[], 
     if (actions.seek) actions.seek(Math.max(0, +d.dataset.t! - R.tick_rate * 4), +d.dataset.k!);
     else actions.follow(+d.dataset.k!);
   };
+}
+
+/** "hunter 13", plus its strategy only when the name doesn't already say it. */
+function who(a: AgentStats): string {
+  return esc(a.name) + (a.name.startsWith(a.strategy) ? '' : ` · ${esc(a.strategy)}`);
 }
 
 function kpi(label: string, value: string | number, sub: string): string {

@@ -1,5 +1,7 @@
 # Agarium
 
+**▶ Play in your browser: https://vonox7.github.io/agarium/**
+
 An eat-or-be-eaten cell game (the agar-like genre) in Rust, built for speed and for
 experimenting with AI strategies. One human against hundreds of bots, in the browser
 via WebAssembly + WebGL2, plus a headless simulator for tournaments and genetic search.
@@ -86,8 +88,15 @@ menu, reports and `evolve`.
 
 ## Web UI
 
-Play (mouse, Space split, W eject), save/watch your replay, open any `.agarium` (drop it on the page),
-follow any bot and watch its decision making live (steering field, net activations, radar receptive fields),
-color by strategy, and a match report: KPIs, strategy table, mass share over time, top players, elimination
-matrix, peak-mass distribution, sortable player table with sparklines, biggest eliminations (click to jump there).
-Press `H` for the legend.
+The start screen runs a live bot match in the background. From there:
+
+- **Play** (mouse, `Space` split, `W` eject, `P` pause). When you are eaten, play again (`Enter`) or watch the
+  bots (`F`) and jump back in later.
+- **Watch a bot match**: a 4-minute recording. The camera follows the leader, one player, or the whole map; click any
+  cell or leaderboard row to follow it and see its decision making live (steering field, net activations, radar).
+  In the last minute, **Keep it going** continues the match live: every bot gets 10 lives and the last one left wins.
+- **Open a replay** (`.agarium`, or drop it on the page). Your own games can be saved and watched from the menu.
+
+The report (`R`) has KPIs, a strategy table, mass share over time, top players, who-ate-whom, the peak-mass
+distribution, a sortable player table with sparklines, and the biggest players eaten (click to jump there).
+Press `H` for the legend and `D` for performance numbers.

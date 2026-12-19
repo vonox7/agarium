@@ -1,6 +1,6 @@
 //! A replay must re-simulate to the exact same state, tick for tick.
 
-use replay::{Analyzer, Match, ReplayData, ReplaySim};
+use replay::{Analyzer, Match, Recorder, ReplayData, ReplaySim};
 use sim::Config;
 
 #[test]
@@ -10,7 +10,9 @@ fn replay_resimulates_exactly() {
     for t in 0..1500u32 {
         // Scripted "human" input including splits and ejects.
         let c = m.world.players[0].center;
-        let a = sim::Action::toward(c + sim::V2::new(300.0, (t % 200) as f32 - 100.0)).with_split(t % 97 == 0).with_eject(t % 53 == 0);
+        let mut a = sim::Action::toward(c + sim::V2::new(300.0, (t % 200) as f32 - 100.0)).with_split(t % 97 == 0).with_eject(t % 53 == 0);
+        // The human respawns by hand: every 10 s ask (only does something when dead).
+        a.respawn = t % 250 == 0;
         m.set_action(0, a);
         m.step();
     }
@@ -59,4 +61,43 @@ fn old_net_genomes_upgrade_without_changing_behaviour() {
             assert_eq!(up[h * ni + ni - 1], 0.0);
         }
     }
+}
+
+#[test]
+fn bot_match_continues_live_and_still_replays() {
+    let roster = bots::parse_roster("hunter:15,farmer:15,radar:10,random:10").unwrap();
+    let mut m = Match::with_bots(Config::default(), 9, &roster, None, 3);
+    for _ in 0..600 {
+        m.step();
+    }
+    let data = ReplayData::decode(&m.replay_bytes()).unwrap();
+    let mut sim = ReplaySim::new(&data);
+    while !sim.done(&data) {
+        sim.step(&data).unwrap();
+    }
+    // Continue live from the replay's end with a lives limit that starts now.
+    let mut world = sim.world;
+    world.start_lives(2);
+    let agents = data
+        .players
+        .iter()
+        .map(|p| bots::make_agent(&bots::Spec { kind: p.kind.clone(), label: p.strategy.clone(), genome: p.genome.clone() }, 5))
+        .collect();
+    let rec = Recorder::resume(&data, world.cfg.clone());
+    let mut live = Match::resume(world, data.players.clone(), agents, data.think_interval, rec);
+    for _ in 0..1500 {
+        live.step();
+    }
+    // The combined file replays the old part and the live part exactly.
+    let data2 = ReplayData::decode(&live.replay_bytes()).unwrap();
+    assert_eq!(data2.entries.iter().filter(|e| e.tick < 600).count(), data.entries.len());
+    assert_eq!((data2.cfg.max_lives, data2.cfg.lives_from_tick), (2, 600));
+    let mut sim2 = ReplaySim::new(&data2);
+    while !sim2.done(&data2) {
+        sim2.step(&data2).unwrap();
+    }
+    assert_eq!(sim2.world.checksum(), live.world.checksum());
+    let out = (0..live.world.players.len()).filter(|&i| live.world.out_of_lives(i)).count();
+    assert!(out > 0, "with 2 lives someone should be out after a minute");
+    assert!(live.world.players.iter().enumerate().all(|(i, p)| !live.world.out_of_lives(i) || !p.alive));
 }

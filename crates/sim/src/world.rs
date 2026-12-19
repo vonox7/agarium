@@ -43,11 +43,13 @@ pub struct Action {
     pub ty: i16,
     pub split: bool,
     pub eject: bool,
+    /// Dead player with manual respawn: come back this tick.
+    pub respawn: bool,
 }
 
 impl Action {
     pub fn toward(p: V2) -> Self {
-        Action { tx: p.x.round() as i16, ty: p.y.round() as i16, split: false, eject: false }
+        Action { tx: p.x.round() as i16, ty: p.y.round() as i16, split: false, eject: false, respawn: false }
     }
     pub fn with_split(mut self, s: bool) -> Self {
         self.split = s;
@@ -92,6 +94,10 @@ pub struct Player {
     pub center: V2,
     pub last_eater: Option<u32>,
     pub stats: PlayerStats,
+    /// Stays dead until an action asks to respawn (the human player).
+    pub manual_respawn: bool,
+    /// Deaths that count against `max_lives`.
+    pub lives_lost: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -170,6 +176,8 @@ impl World {
                     center: V2::ZERO,
                     last_eater: None,
                     stats: PlayerStats::default(),
+                    manual_respawn: false,
+                    lives_lost: 0,
                 })
                 .collect(),
             events: Vec::new(),
@@ -200,6 +208,20 @@ impl World {
         ((self.cfg.merge_base_secs + self.cfg.merge_mass_secs * mass) * self.cfg.tick_rate as f32) as u32
     }
 
+    /// From now on every player has `lives` lives (deaths so far don't count).
+    pub fn start_lives(&mut self, lives: u32) {
+        self.cfg.max_lives = lives;
+        self.cfg.lives_from_tick = self.tick;
+        for p in &mut self.players {
+            p.lives_lost = 0;
+        }
+    }
+
+    /// Used up all lives (only with `max_lives`): never comes back.
+    pub fn out_of_lives(&self, p: usize) -> bool {
+        self.cfg.max_lives > 0 && self.players[p].lives_lost >= self.cfg.max_lives
+    }
+
     fn alive_cells(&self, p: usize) -> u32 {
         self.players[p].cells.iter().filter(|&&i| self.bodies[i as usize].alive).count() as u32
     }
@@ -209,10 +231,13 @@ impl World {
         self.tick += 1;
         self.events.clear();
         for p in 0..self.players.len() {
+            let a = actions.get(p).copied().unwrap_or_default();
             if !self.players[p].alive {
+                if a.respawn && self.players[p].manual_respawn && !self.out_of_lives(p) {
+                    self.players[p].respawn_tick = self.tick;
+                }
                 continue;
             }
-            let a = actions.get(p).copied().unwrap_or_default();
             self.players[p].target = a.target();
             if a.split {
                 self.split_player(p);
@@ -695,7 +720,11 @@ impl World {
             let pl = &mut self.players[p];
             if pl.alive && pl.cells.is_empty() {
                 pl.alive = false;
-                pl.respawn_tick = self.tick + self.cfg.respawn_ticks;
+                if self.tick >= self.cfg.lives_from_tick {
+                    pl.lives_lost += 1;
+                }
+                let out = self.cfg.max_lives > 0 && pl.lives_lost >= self.cfg.max_lives;
+                pl.respawn_tick = if pl.manual_respawn || out { u32::MAX } else { self.tick + self.cfg.respawn_ticks };
                 pl.stats.deaths += 1;
                 let killer = pl.last_eater;
                 let life = self.tick - pl.spawn_tick;
@@ -752,8 +781,17 @@ impl World {
     }
 
     fn spawn_pellet(&mut self) {
-        let (ws, m) = (self.cfg.world_size, self.cfg.pellet_margin);
-        let pos = V2::new(self.rng.range(m, ws - m), self.rng.range(m, ws - m));
+        let (ws, m, fade) = (self.cfg.world_size, self.cfg.pellet_margin, self.cfg.pellet_wall_fade);
+        // Fewer pellets near the walls: bots avoid edges, so food piles up
+        // there otherwise. Density ramps from 0 at the margin to full at `fade`.
+        let mut pos = V2::new(self.rng.range(m, ws - m), self.rng.range(m, ws - m));
+        for _ in 0..4 {
+            let d = pos.x.min(pos.y).min(ws - pos.x).min(ws - pos.y) - m;
+            if fade <= 0.0 || self.rng.f32() * fade < d {
+                break;
+            }
+            pos = V2::new(self.rng.range(m, ws - m), self.rng.range(m, ws - m));
+        }
         let color = self.rng.below(PELLET_COLORS) as u8;
         self.pellets.insert(Pellet { pos, color });
     }

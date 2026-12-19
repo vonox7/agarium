@@ -53,6 +53,8 @@ config! {
     pellet_mass: f32 = 0.5,
     /// Pellets never spawn closer than this to the map edge.
     pellet_margin: f32 = 60.0,
+    /// Pellet density ramps up over this distance from the margin.
+    pellet_wall_fade: f32 = 600.0,
     pellet_spawn_per_tick: u32 = 40,
     virus_count: u32 = 30,
     virus_mass: f32 = 100.0,
@@ -90,6 +92,10 @@ config! {
     decay_min_mass: f32 = 40.0,
     max_cell_mass: f32 = 22_500.0,
     respawn_ticks: u32 = 50,
+    /// Lives per player (0 = unlimited). Deaths count from `lives_from_tick` on;
+    /// a player out of lives stays dead, so the last one alive wins.
+    max_lives: u32 = 0,
+    lives_from_tick: u32 = 0,
     /// Cell speed = speed_k * radius^speed_exp (units per second).
     speed_k: f32 = 1030.0,
     speed_exp: f32 = -0.4,

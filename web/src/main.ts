@@ -4,7 +4,7 @@ import { cellArrow, drawBrain, drawBrainOnCell, worldTips } from './brain';
 import { algorithmTip, botType, hideTip, initTips, showTip, strategyTip, tipAt } from './tips';
 import type { Brain, AgariumExports, Hud, PlayerMeta, Report } from './types';
 
-type Mode = 'idle' | 'play' | 'replay';
+type Mode = 'idle' | 'demo' | 'play' | 'replay';
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string): T => {
   const el = document.querySelector<T>(s);
@@ -53,24 +53,70 @@ async function boot(): Promise<void> {
   const saved = localStorage.getItem('roster');
   if (saved) $<HTMLInputElement>('#roster').value = saved;
   bindUi();
+  startDemo();
+  showMenu();
   requestAnimationFrame(loop);
 }
 
 // ---- modes -------------------------------------------------------------
 
+/** Camera: stay on the biggest player, on one chosen player, show the whole map, or free (dragged). */
+type CamMode = 'leader' | 'player' | 'map' | 'free';
+let camMode: CamMode = 'player';
+/** Last player picked to follow (the camera control's middle button). */
+let lastFollow = -1;
+/** Play mode: the human gave up after dying and watches the bots. */
+let spectating = false;
+/** Replay: continue live when it reaches its end. */
+let extendPending = false;
+/** Lives match: the winner banner was closed. */
+let winnerShown = false;
+
 function setMode(m: Mode): void {
   mode = m;
-  document.body.className = 'mode-' + m;
-  $('#hud').classList.toggle('hidden', m === 'idle');
   players = m === 'idle' ? [] : json<PlayerMeta[]>(W.names());
-  setPaused(false);
+  // A live game with no human in it is only watched.
+  spectating = botsOnly();
+  extendPending = false;
+  winnerShown = false;
+  $('#btnExtend').classList.add('hidden');
+  $('#winner').classList.add('hidden');
+  syncBodyClass();
+  $('#hud').classList.toggle('hidden', m === 'idle' || m === 'demo');
+  paused = false;
+  applyPause();
   renderStrategyLegend();
 }
+
+function syncBodyClass(): void {
+  document.body.className = `mode-${mode}${spectating ? ' spectating' : ''}${botsOnly() ? ' botsonly' : ''}`;
+}
+
+const botsOnly = (): boolean => mode === 'play' && !players.some((p) => p.human);
+
+/** Bot replay reached its end (or is about to): keep the match going live. */
+function extendLive(): void {
+  if (!hud) return;
+  if (hud.tick < hud.end) {
+    extendPending = true;
+    setPaused(false);
+    $('#btnExtend').innerHTML = `Goes live at ${fmtTime(hud.end / hud.rate)} ✓`;
+    return;
+  }
+  const r = W.extend_live();
+  if (r < 0) return showMenu(str(-r));
+  const keep = camMode;
+  setMode('play');
+  if (keep === 'leader' || keep === 'map') setCam(keep); else if (lastFollow >= 0) followPlayer(lastFollow);
+}
+
+/** Can the user steer the camera and pick players? (Not while playing alive.) */
+const canWatch = (): boolean => mode === 'replay' || mode === 'demo' || (mode === 'play' && spectating);
 
 /** Color key for "color by strategy". */
 function renderStrategyLegend(): void {
   const el = $('#slegend');
-  if (mode === 'idle') { el.classList.add('hidden'); return; }
+  if (mode === 'idle' || mode === 'demo') { el.classList.add('hidden'); return; }
   // Grouped by algorithm; each algorithm lists the strategies (weight sets) it runs.
   const algos = new Map<string, Map<string, [number, number]>>();
   for (const p of players) {
@@ -90,17 +136,31 @@ function renderStrategyLegend(): void {
   el.classList.remove('hidden');
 }
 
-function startGame(): void {
-  const roster = $<HTMLInputElement>('#roster').value.trim() || '200';
-  const bytes = new TextEncoder().encode(roster);
+function writeIn(text: string): void {
+  const bytes = new TextEncoder().encode(text);
   const ptr = W.in_buf(bytes.length); // may grow memory: take the buffer view afterwards
   new Uint8Array(W.memory.buffer, ptr, bytes.length).set(bytes);
-  const r = W.start_play(+$<HTMLInputElement>('#seed').value >>> 0, Math.max(1, +$<HTMLInputElement>('#think').value || 3));
+}
+
+/** A bots-only game running behind the start screen. */
+function startDemo(): void {
+  writeIn('120');
+  if (W.start_play((Math.random() * 1e9) >>> 0, 3, 0) < 0) return;
+  setMode('demo');
+  setCam('leader');
+}
+
+function startGame(): void {
+  const roster = $<HTMLInputElement>('#roster').value.trim() || '200';
+  writeIn(roster);
+  const r = W.start_play(+$<HTMLInputElement>('#seed').value >>> 0, Math.max(1, +$<HTMLInputElement>('#think').value || 3), 1);
   if (r < 0) return showMenu(str(-r));
   localStorage.setItem('roster', roster);
+  $<HTMLInputElement>('#seed').value = String(Math.floor(Math.random() * 1e6));
   setMode('play');
+  lastFollow = 0;
+  camMode = 'player';
   closeModals();
-  if (!localStorage.getItem('seenLegend')) { $('#legend').classList.remove('hidden'); localStorage.setItem('seenLegend', '1'); }
 }
 
 async function openReplay(bytes: Uint8Array): Promise<void> {
@@ -119,9 +179,9 @@ async function openSample(): Promise<void> {
 
 /** Re-simulates the whole replay in chunks (keyframes + statistics) with a progress bar. */
 async function analyze(): Promise<void> {
+  setMode('replay');
   closeModals();
   $('#loading').classList.remove('hidden');
-  setMode('replay');
   const t0 = performance.now();
   for (;;) {
     const p = W.preprocess(1500);
@@ -133,39 +193,56 @@ async function analyze(): Promise<void> {
   console.log(`replay analyzed in ${(performance.now() - t0).toFixed(0)} ms`);
   $('#loading').classList.add('hidden');
   hud = json<Hud>(W.hud());
-  if (hud.error) showMenu(hud.error);
+  if (hud.error) return showMenu(hud.error);
+  // Your own game: follow you. A bot match: follow whoever leads.
+  const human = players.findIndex((p) => p.human);
+  if (human >= 0) followPlayer(human); else setCam('leader');
 }
 
 function showMenu(err = ''): void {
   $('#menuErr').textContent = err;
-  $('#btnResume').classList.toggle('hidden', mode === 'idle');
+  const inGame = mode === 'play' || mode === 'replay';
+  $('#mGame').classList.toggle('hidden', !inGame);
+  $('#mStart').classList.toggle('hidden', inGame);
+  $('#menu').classList.toggle('dim-bg', inGame);
   $('#menu').classList.remove('hidden');
-  if (mode === 'play') W.set_paused(1);
+  hideTip();
+  applyPause();
 }
 
 function closeModals(): void {
   for (const m of document.querySelectorAll('.modal')) m.classList.add('hidden');
-  if (mode === 'play') W.set_paused(0);
+  if (mode === 'idle' || mode === 'demo') $('#menu').classList.remove('hidden');
+  applyPause();
 }
 
 function anyModalOpen(): boolean {
   return [...document.querySelectorAll('.modal')].some((m) => !m.classList.contains('hidden'));
 }
 
+/** The sim runs unless the user paused, or (while playing) a dialog covers the game. */
+function applyPause(): void {
+  W.set_paused(paused || (mode === 'play' && anyModalOpen()) ? 1 : 0);
+  $('#btnPlay').textContent = paused ? '▶' : '⏸';
+  $('#btnPause').textContent = paused ? '▶' : '⏸';
+  $('#paused').classList.toggle('hidden', !(paused && mode === 'play'));
+}
+
 function setPaused(p: boolean): void {
   paused = p;
-  W.set_paused(p ? 1 : 0);
-  $('#btnPlay').textContent = p ? '▶' : '⏸';
+  applyPause();
 }
 
 function openReport(): void {
+  if (mode !== 'play' && mode !== 'replay') return;
   const data = json<Report>(W.report());
   if (!data.agents) return;
-  if (mode === 'play') W.set_paused(1);
+  $('#menu').classList.add('hidden');
   $('#report').classList.remove('hidden');
+  applyPause();
   renderReport($('#reportBody'), data, players, {
-    follow: (id) => { W.follow(id); closeModals(); },
-    seek: mode === 'replay' ? (tick, id) => { W.seek(tick); W.follow(id); setPaused(true); closeModals(); } : null,
+    follow: (id) => { closeModals(); if (canWatch()) followPlayer(id); },
+    seek: mode === 'replay' ? (tick, id) => { W.seek(tick); followPlayer(id); setPaused(true); closeModals(); } : null,
   });
 }
 
@@ -177,10 +254,67 @@ function download(bytes: Uint8Array, name: string): void {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
+// ---- camera & death ------------------------------------------------------
+
+function followPlayer(id: number): void {
+  lastFollow = id;
+  camMode = 'player';
+  W.follow(id);
+  renderCamCtl();
+}
+
+function setCam(m: CamMode): void {
+  camMode = m;
+  if (m === 'map') W.overview(vw || innerWidth, vh || innerHeight);
+  else if (m === 'leader') followLeader(true);
+  else if (m === 'player' && lastFollow >= 0) W.follow(lastFollow);
+  else if (m === 'free') W.follow(-1);
+  renderCamCtl();
+}
+
+/** Leader mode: switch to a new #1 only when it is clearly bigger, so the camera doesn't ping-pong. */
+function followLeader(force = false): void {
+  const h = force ? json<Hud>(W.hud()) : hud;
+  if (!h?.lb?.length) return;
+  const [top, topMass] = h.lb[0];
+  const cur = h.lb.find(([i]) => i === h.follow);
+  if (top !== h.follow && (force || !cur || topMass > cur[1] * 1.15)) {
+    lastFollow = top;
+    W.follow(top);
+  }
+}
+
+function renderCamCtl(): void {
+  for (const b of document.querySelectorAll<HTMLElement>('#camCtl [data-cam]')) b.classList.toggle('on', b.dataset.cam === camMode);
+  const id = hud && hud.follow >= 0 ? hud.follow : lastFollow;
+  const p = players[id];
+  const btn = $('#camPlayer');
+  btn.classList.toggle('hidden', !p);
+  if (p) btn.innerHTML = `${dot(p.scolor)}${esc(p.name)}`;
+}
+
+function retry(): void {
+  if (mode !== 'play') return;
+  W.respawn();
+  spectating = false;
+  syncBodyClass();
+  followPlayer(0);
+  setPaused(false);
+}
+
+function giveUp(): void {
+  if (mode !== 'play' || !hud?.human || hud.human.alive) return;
+  spectating = true;
+  syncBodyClass();
+  const k = hud.human.killer_id;
+  if (k >= 0 && hud.lb.some(([i]) => i === k)) followPlayer(k); else setCam('leader');
+}
+
 // ---- input -------------------------------------------------------------
 
 function bindUi(): void {
   $('#btnStart').onclick = startGame;
+  $('#btnNew').onclick = startGame;
   $('#roster').onkeydown = (e) => { if (e.key === 'Enter') startGame(); };
   for (const b of document.querySelectorAll<HTMLElement>('#presets [data-algo]')) {
     const a = b.dataset.algo!;
@@ -206,8 +340,20 @@ function bindUi(): void {
   $('#btnResume').onclick = closeModals;
   $('#btnMenu').onclick = () => showMenu();
   $('#btnReport').onclick = openReport;
+  $('#btnMReport').onclick = openReport;
   $('#btnCloseReport').onclick = closeModals;
   $('#report').onclick = (e) => { if ((e.target as HTMLElement).id === 'report') closeModals(); };
+  $('#btnPause').onclick = () => setPaused(!paused);
+  $('#btnRetry').onclick = retry;
+  $('#btnRejoin').onclick = retry;
+  $('#btnGiveUp').onclick = giveUp;
+  $('#btnExtend').onclick = extendLive;
+  $('#btnWinReport').onclick = () => { $('#winner').classList.add('hidden'); openReport(); };
+  $('#btnWinClose').onclick = () => $('#winner').classList.add('hidden');
+  $('#camCtl').onclick = (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-cam]');
+    if (b) setCam(b.dataset.cam as CamMode);
+  };
   const file = $<HTMLInputElement>('#file');
   file.onchange = async () => {
     const f = file.files?.[0];
@@ -235,13 +381,12 @@ function bindUi(): void {
   speed.onchange = () => W.set_speed(+speed.value);
   const seek = $<HTMLInputElement>('#seek');
   seek.oninput = () => W.seek(+seek.value);
-  $('#btnFree').onclick = () => W.follow(-1);
   // pointerdown, not click: the list is re-rendered several times a second,
   // so the row under a press is often replaced before the click would fire.
-  $('#lb ol').addEventListener('pointerdown', (e) => {
-    const li = (e.target as HTMLElement).closest<HTMLElement>('li');
-    if (li && mode === 'replay') {
-      W.follow(+li.dataset.id!);
+  $('#lbList').addEventListener('pointerdown', (e) => {
+    const li = (e.target as HTMLElement).closest<HTMLElement>('[data-id]');
+    if (li && canWatch()) {
+      followPlayer(+li.dataset.id!);
       e.preventDefault();
     }
   });
@@ -255,25 +400,47 @@ function bindUi(): void {
 
   addEventListener('keydown', (e) => {
     const t = e.target as HTMLElement;
-    if (t instanceof HTMLInputElement && t.type !== 'range' && t.type !== 'checkbox') return;
+    if ((t instanceof HTMLInputElement && t.type !== 'range' && t.type !== 'checkbox') || t instanceof HTMLSelectElement) return;
+    const menuOpen = !$('#menu').classList.contains('hidden');
     if (e.key === 'Escape') {
-      if (anyModalOpen() && mode !== 'idle') closeModals();
+      if (anyModalOpen()) { if (mode === 'play' || mode === 'replay') closeModals(); }
       else showMenu();
       return;
     }
-    if (anyModalOpen()) return;
-    if (mode === 'play') {
-      if (e.code === 'Space') { W.press_split(); e.preventDefault(); }
-      if (e.code === 'KeyW') W.press_eject();
+    if (menuOpen) {
+      if (e.key === 'Enter' && t.tagName !== 'BUTTON' && t.tagName !== 'SUMMARY') {
+        if (mode === 'play' || mode === 'replay') closeModals(); else startGame();
+        e.preventDefault();
+      }
+      return;
+    }
+    if (anyModalOpen() || e.metaKey || e.ctrlKey || e.altKey) return;
+    const dead = mode === 'play' && hud?.human && !hud.human.alive;
+    if (mode === 'play' && botsOnly()) {
+      if (e.code === 'Space' || e.code === 'KeyP') { setPaused(!paused); e.preventDefault(); }
+    } else if (mode === 'play') {
+      if (e.code === 'KeyP') setPaused(!paused);
+      if (dead && e.key === 'Enter') { retry(); e.preventDefault(); }
+      if (dead && !spectating && e.code === 'KeyF') { giveUp(); return; }
+      if (!dead && !paused) {
+        if (e.code === 'Space') { W.press_split(); e.preventDefault(); }
+        if (e.code === 'KeyW') W.press_eject();
+      }
     } else if (mode === 'replay' && hud) {
       const step = hud.rate * 5;
       if (e.code === 'Space') { setPaused(!paused); e.preventDefault(); }
       if (e.code === 'ArrowRight') W.seek(hud.tick + step);
       if (e.code === 'ArrowLeft') W.seek(Math.max(0, hud.tick - step));
     }
-    if (e.code === 'KeyR' && mode !== 'idle') openReport();
-    if (e.code === 'KeyI' && mode !== 'idle') intentBox.click();
-    if (e.code === 'KeyH' && mode !== 'idle') $('#legend').classList.toggle('hidden');
+    if (canWatch()) {
+      if (e.code === 'KeyL') setCam('leader');
+      if (e.code === 'KeyM') setCam('map');
+      if (e.code === 'KeyF' && lastFollow >= 0) setCam('player');
+    }
+    if (e.code === 'KeyR') openReport();
+    if (e.code === 'KeyI') intentBox.click();
+    if (e.code === 'KeyH') $('#legend').classList.toggle('hidden');
+    if (e.code === 'KeyD') $('#perf').classList.toggle('hidden');
   });
 
   let drag: { x: number; y: number; moved: boolean } | null = null;
@@ -283,7 +450,7 @@ function bindUi(): void {
     const wt = tipAt(worldTips, e.clientX * dpr, e.clientY * dpr);
     if (wt) showTip(wt, e.clientX, e.clientY);
     else hideTip();
-    if (mode === 'replay') {
+    if (canWatch()) {
       // Hand cursor over anything that can be followed; grab hand for panning.
       glCanvas.style.cursor = drag?.moved ? 'grabbing' : W.pick(e.clientX * dpr, e.clientY * dpr, vw, vh) >= 0 ? 'pointer' : 'grab';
     } else if (glCanvas.style.cursor) {
@@ -291,33 +458,33 @@ function bindUi(): void {
     }
     if (drag) {
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-      if (!drag.moved && Math.hypot(dx, dy) > 4) { drag.moved = true; W.follow(-1); }
+      if (!drag.moved && Math.hypot(dx, dy) > 4) { drag.moved = true; setCam('free'); }
       if (drag.moved) W.pan(dx * dpr, dy * dpr);
       drag.x = e.clientX;
       drag.y = e.clientY;
     }
   });
   glCanvas.addEventListener('mousedown', (e) => {
-    if (mode === 'replay') drag = { x: e.clientX, y: e.clientY, moved: false };
+    if (canWatch()) drag = { x: e.clientX, y: e.clientY, moved: false };
   });
   addEventListener('mouseup', (e) => {
-    if (drag && !drag.moved && mode === 'replay') {
+    if (drag && !drag.moved && canWatch()) {
       const id = W.pick(e.clientX * dpr, e.clientY * dpr, vw, vh);
-      if (id >= 0) W.follow(id);
+      if (id >= 0) followPlayer(id);
     }
     drag = null;
   });
   glCanvas.addEventListener('wheel', (e) => {
-    if (mode !== 'replay') return;
+    if (!canWatch()) return;
     e.preventDefault();
-    W.follow(-1);
+    if (camMode !== 'free') setCam('free');
     W.zoom(Math.exp(-e.deltaY * 0.0015), e.clientX * dpr - vw / 2, e.clientY * dpr - vh / 2);
   }, { passive: false });
   mini.addEventListener('click', (e) => {
-    if (mode !== 'replay') return;
+    if (!canWatch()) return;
     const r = mini.getBoundingClientRect();
     const ws = W.world_size();
-    W.follow(-1);
+    setCam('free');
     const s = W.cam_scale();
     W.pan(-(((e.clientX - r.left) / r.width) * ws - W.cam_x()) * s, -(((e.clientY - r.top) / r.height) * ws - W.cam_y()) * s);
   });
@@ -357,7 +524,7 @@ function loop(now: number): void {
       updateHud(n);
       drawMinimap();
       cellBrain = null;
-      drawBrain($('#brain'), () => {
+      if (mode !== 'demo') drawBrain($('#brain'), () => {
         const len = W.brain();
         cellBrain = len ? json<Brain>(len) : null;
         return cellBrain;
@@ -484,45 +651,84 @@ function drawLabels(): void {
 function lbTip(i: number): string {
   const p = players[i];
   if (!p) return '';
-  return `${strategyTip(p.strategy, p.kind)}${mode === 'replay' ? '\n\n**Click** to follow' : ''}`;
+  return `${strategyTip(p.strategy, p.kind)}${canWatch() ? '\n\n**Click** to follow' : ''}`;
 }
 
 function updateHud(n: number): void {
   if (!hud || hud.mode === 'idle') return;
+  if (camMode === 'leader') followLeader();
+  renderCamCtl();
+  if (mode === 'demo') return;
   const me = hud.me;
   const pc = (i: number) => players[i].scolor;
   const f = hud.follow >= 0 ? players[hud.follow] : null;
   let s = '';
   if (me && f) {
     s += `<div class="who">${dot(pc(hud.follow))}${esc(f.name)} <span class="tag" data-tip="${esc(strategyTip(f.strategy, f.kind))}">${esc(botType(f.strategy, f.kind))}</span></div>`;
-    s += `<div class="big">${me.alive ? fmtMass(me.mass) : '—'}</div>`;
-    s += `<div class="dim"><span data-tip="**Mass**&#10;Total of all pieces.&#10;Pellet = 0.5 · eaten cell = its whole mass">mass</span> · <span data-tip="**Rank**&#10;Place on the leaderboard, by mass.">rank #${me.rank}</span> · <span data-tip="**Cells**&#10;Pieces after splitting (max 16).&#10;They merge again after a timer.">${me.cells} cell${me.cells === 1 ? '' : 's'}</span> · <span data-tip="**Kills**&#10;Players eaten completely in this life.">${me.kills} kills</span></div>`;
+    if (me.alive) {
+      s += `<div class="big" data-tip="**Mass**&#10;Total of all pieces.&#10;Pellet = 0.5 · eaten cell = its whole mass">${fmtMass(me.mass)}</div>`;
+      s += `<div class="dim"><span data-tip="**Rank**&#10;Place on the leaderboard, by mass, among players alive.">#${me.rank} of ${hud.alive}</span>`
+        + ` · <span data-tip="**Cells**&#10;Pieces after splitting (max 16).&#10;They merge again after a timer.">${me.cells} cell${me.cells === 1 ? '' : 's'}</span>`
+        + ` · <span data-tip="**Kills**&#10;Players eaten completely.">${me.kills} kill${me.kills === 1 ? '' : 's'}</span></div>`;
+    } else {
+      s += `<div class="big gone">eaten</div><div class="dim">by ${esc(me.killer ?? 'someone')}</div>`;
+    }
   } else {
-    s += `<div class="who">Free camera</div><div class="dim">click a cell to follow it</div>`;
+    s += `<div class="who">${camMode === 'map' ? 'Whole map' : 'Free camera'}</div><div class="dim">click a cell to follow it</div>`;
   }
+  if (mode === 'play' && !botsOnly()) s += `<div class="clock" data-tip="**Game time**">${fmtTime(hud.tick / hud.rate)}</div>`;
   $('#stats').innerHTML = s;
 
-  $('#lb ol').innerHTML = hud.lb
-    .map(([i, m]) => `<li data-id="${i}" data-tip="${esc(lbTip(i))}" class="${i === hud!.follow ? 'me' : ''}">${dot(pc(i))}${esc(players[i]?.name ?? '?')}<span class="m">${fmtMass(m)}</span></li>`)
-    .join('');
+  // Leaderboard: top 10, then (after a gap) you and the followed player.
+  const human = hud.human;
+  let prev = 0, rows = '';
+  for (const [i, m, rank] of hud.lb) {
+    if (rank > prev + 1) rows += '<div class="gap">⋯</div>';
+    prev = rank;
+    const cls = [players[i]?.human ? 'you' : '', i === hud.follow ? 'fol' : ''].join(' ');
+    rows += `<div class="row ${cls}" data-id="${i}" data-tip="${esc(lbTip(i))}"><span class="rk">${rank}</span>${dot(pc(i))}<span class="nm">${esc(players[i]?.name ?? '?')}</span><span class="m">${fmtMass(m)}</span></div>`;
+  }
+  if (human && !human.alive) {
+    rows += `<div class="gap">⋯</div><div class="row you dead"><span class="rk">–</span>${dot(pc(human.id))}<span class="nm">You</span><span class="m">eaten</span></div>`;
+  }
+  $('#lbList').innerHTML = rows;
 
   const death = $('#death');
-  if (mode === 'play' && me && !me.alive) {
-    death.classList.remove('hidden');
-    death.innerHTML = `Eaten by <b>${esc(me.killer ?? 'someone')}</b><div class="dim">respawning in ${me.respawn_in.toFixed(1)} s</div>`;
-  } else death.classList.add('hidden');
+  const showDeath = mode === 'play' && human && !human.alive && !spectating;
+  death.classList.toggle('hidden', !showDeath);
+  if (showDeath) {
+    death.querySelector('.dtitle')!.innerHTML = `Eaten by <b>${esc(human.killer ?? 'someone')}</b>`;
+    death.querySelector('.dsub')!.textContent = `You lasted ${fmtTime(human.life)} · ${human.kills} kill${human.kills === 1 ? '' : 's'} this game`;
+  }
 
+  if (mode === 'replay' && hud.can_extend) {
+    // Offer the live continuation for the last quarter (the last minute of a 4-minute match).
+    const from = Math.max(hud.end * 0.75, hud.end - 60 * hud.rate);
+    $('#btnExtend').classList.toggle('hidden', hud.tick < from);
+    if (extendPending && hud.tick >= hud.end) extendLive();
+  }
+  if (hud.lives > 0) {
+    $('#lbHead').textContent = `${hud.left} of ${hud.players} left`;
+    if (hud.left <= 1 && !winnerShown && hud.lb.length) {
+      winnerShown = true;
+      const w = hud.lb[0][0];
+      $('#winner .dtitle').innerHTML = `${dot(pc(w))}<b>${esc(players[w]?.name ?? '?')}</b> wins`;
+      $('#winner .dsub').textContent = `Last one left after ${fmtTime(hud.tick / hud.rate)} · ${players[w] ? botType(players[w].strategy, players[w].kind) : ''}`;
+      $('#winner').classList.remove('hidden');
+    }
+  } else $('#lbHead').textContent = '';
+  if (botsOnly()) $('#time').textContent = `live ${fmtTime(hud.tick / hud.rate)}`;
   if (mode === 'replay') {
     const seek = $<HTMLInputElement>('#seek');
     seek.max = String(hud.end);
     if (document.activeElement !== seek) seek.value = String(hud.tick);
     $('#time').textContent = `${fmtTime(hud.tick / hud.rate)} / ${fmtTime(hud.end / hud.rate)}`;
-    $('#following').innerHTML = f ? `${dot(pc(hud.follow))}${esc(f.name)}` : '';
     if (hud.tick >= hud.end && !paused) setPaused(true);
   }
-  $('#perf').innerHTML =
-    `${fps.toFixed(0)} fps · sim+ai ${simMs.toFixed(2)} ms · draw ${Math.max(0, frameMs - simMs).toFixed(2)} ms<br>${n} circles · ${hud.bodies} bodies · ${hud.pellets} pellets` +
-    (mode === 'play' ? `<br>game time ${fmtTime(hud.tick / hud.rate)}` : '');
+  if (!$('#perf').classList.contains('hidden')) {
+    $('#perf').innerHTML =
+      `${fps.toFixed(0)} fps · sim+ai ${simMs.toFixed(2)} ms · draw ${Math.max(0, frameMs - simMs).toFixed(2)} ms<br>${n} circles · ${hud.bodies} bodies · ${hud.pellets} pellets`;
+  }
 }
 
 /** Alive players as dots (4 floats each: x, y, mass, id) plus the camera rectangle. */

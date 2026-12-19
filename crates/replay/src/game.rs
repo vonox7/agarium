@@ -54,10 +54,28 @@ impl Match {
         let (info, agents): (Vec<_>, Vec<_>) = roster.into_iter().unzip();
         let n = info.len();
         let names: Vec<String> = info.iter().map(|p| p.name.clone()).collect();
-        let world = World::new(cfg.clone(), seed, &names);
+        let mut world = World::new(cfg.clone(), seed, &names);
+        for (pl, i) in world.players.iter_mut().zip(&info) {
+            pl.manual_respawn = i.human;
+        }
         Match {
             actions: vec![Action::default(); info.len()],
             recorder: Recorder::new(seed, cfg, think_interval, info.clone()),
+            world,
+            agents,
+            info,
+            think_interval: think_interval.max(1),
+            mouse: MouseModel::default(),
+            cursors: vec![Cursor::default(); n],
+        }
+    }
+
+    /// Continue a game from a world state (e.g. the end of a replay), recording into `recorder`.
+    pub fn resume(world: World, info: Vec<PlayerInfo>, agents: Vec<Option<Box<dyn Agent>>>, think_interval: u32, recorder: Recorder) -> Self {
+        let n = info.len();
+        Match {
+            actions: world.players.iter().map(|p| Action::toward(p.center)).collect(),
+            recorder,
             world,
             agents,
             info,
@@ -134,6 +152,7 @@ impl Match {
         for a in &mut self.actions {
             a.split = false;
             a.eject = false;
+            a.respawn = false;
         }
     }
 

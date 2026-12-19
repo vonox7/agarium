@@ -7,7 +7,7 @@ export interface AgariumExports {
   in_buf(len: number): number;
   out_ptr(): number;
   /** roster spec must be written to in_buf first; 1 = ok, negative = -(error length) */
-  start_play(seed: number, think: number): number;
+  start_play(seed: number, think: number, human: number): number;
   /** 1 = ok, negative = -(error message length) */
   load_replay(): number;
   watch_own_replay(): number;
@@ -39,6 +39,12 @@ export interface AgariumExports {
   pick(px: number, py: number, vw: number, vh: number): number;
   pan(dx: number, dy: number): void;
   zoom(f: number, ox: number, oy: number): void;
+  /** Free camera gliding out to the whole map. */
+  overview(vw: number, vh: number): void;
+  /** Human player: respawn after being eaten. */
+  respawn(): void;
+  /** Bot replay at its end: continue live with 10 lives each. 1 = ok, negative = -(error length). */
+  extend_live(): number;
   stop(): void;
 }
 
@@ -54,6 +60,14 @@ export interface PlayerMeta {
 
 export interface Hud {
   mode: 'idle' | 'play' | 'replay';
+  /** Players alive / in the game. */
+  alive: number;
+  players: number;
+  /** Lives per player (0 = unlimited) and players not yet out of lives. */
+  lives: number;
+  left: number;
+  /** Replay of a bot match that can continue live. */
+  can_extend: boolean;
   tick: number;
   end: number;
   rate: number;
@@ -65,8 +79,10 @@ export interface Hud {
   pellets: number;
   cam_scale: number;
   me?: { alive: boolean; mass: number; cells: number; rank: number; killer: string | null; respawn_in: number; kills: number; pellets: number };
-  /** [player id, mass] of the top 10 */
-  lb: [number, number][];
+  /** [player id, mass, rank]: the top 10, plus the human and the followed player. */
+  lb: [number, number, number][];
+  /** Play mode with a human: their state, even while the camera follows someone else. */
+  human?: { id: number; alive: boolean; killer: string | null; killer_id: number; life: number; kills: number; deaths: number };
   error?: string;
 }
 
@@ -115,8 +131,8 @@ export interface Report {
   /** strategies x strategies, row-major, row ate column */
   kill_matrix: number[];
   agents: AgentStats[];
-  /** [tick, killer id, victim id] */
-  kill_feed: [number, number, number][];
+  /** [tick, killer id, victim id, victim's peak mass in the life that ended] */
+  kill_feed: [number, number, number, number][];
 }
 
 export interface BrainNet {
