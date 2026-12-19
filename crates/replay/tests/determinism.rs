@@ -188,6 +188,15 @@ fn training_resumes_exactly_after_save() {
     step(&mut c);
     step(&mut c);
     assert_eq!(a.json(), c.json(), "a resumed run continues exactly like an uninterrupted one");
+    // Going back to an earlier generation's bot.
+    let before = c.champion_spec().genome;
+    c.revert_to(0).unwrap();
+    let back = c.champion_spec().genome;
+    assert_ne!(back, before);
+    for (b, s) in back.iter().zip(&c.s.base.genome) {
+        assert!((b - s).abs() < 1e-4, "generation 0's bot is the starting bot");
+    }
+    assert!(c.revert_to(99).is_err());
 }
 
 #[test]

@@ -1250,6 +1250,16 @@ pub extern "C" fn train_load() -> i32 {
     })
 }
 
+/// Page: go back to the bot of generation `g` (see `Trainer::revert_to`). 1, or -(error length).
+#[unsafe(no_mangle)]
+pub extern "C" fn train_revert(g: u32) -> i32 {
+    let r = TRAINER.with(|t| t.borrow_mut().as_mut().ok_or("no training".to_string())?.revert_to(g));
+    match r {
+        Ok(()) => 1,
+        Err(e) => -(with(|a| a.put(e)) as i32),
+    }
+}
+
 /// Page: forget the training run.
 #[unsafe(no_mangle)]
 pub extern "C" fn train_clear() {

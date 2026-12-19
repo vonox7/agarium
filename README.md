@@ -94,9 +94,15 @@ so there is no backpropagation; the gradient is *estimated* from games instead:
 the current bot and the run's unchanged starting bot, 20 of each, play 24 fresh games (seeds never used in
 training) among the built-ins, compared game by game. That test is the lab's progress line, with ±2 standard
 errors. The baseline is the starting bot against itself, so its ± range shows what luck alone looks like.
-The in-training score (current bot vs the 3 start bots inside the training games) is shown only faintly: most
-bots in those games are near-copies of the current bot, so the start bot is judged in a crowd that drifts with
-training. That number is noisy and runs low (hunter showed 0.94× there while the fresh test showed 1.37×).
+Clicking a generation shows its test per part: time alive, typical leaderboard place (from the top-heavy
+average) and size as a share of the leader's mass. The in-training score (current bot vs the 3 start bots inside
+the training games) is not shown: most bots in those games are near-copies of the current bot, so the start bot
+is judged in a crowd that drifts with training. That number is noisy and runs low (hunter showed 0.94× there
+while the fresh test showed 1.37×).
+
+**Going back**: the evolution strategy never undoes a step, so a run of unlucky steps can make the bot worse.
+When a test is more than 2 combined standard errors below the best test so far, training goes back to that
+generation's bot (`Trainer::revert_to`, momentum dropped) and continues from there.
 
 **Proposing a better built-in**: when the latest test is clearly better (≥ +3% and more than 2.5 standard
 errors above 1.0) for a run started from a built-in with the default weights, *Propose as the new built-in*

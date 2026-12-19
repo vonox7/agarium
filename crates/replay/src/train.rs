@@ -520,6 +520,20 @@ impl Trainer {
         self.generation += 1;
     }
 
+    /// Go back to the bot that played generation `g` (the one tested after
+    /// `g` generations), e.g. when later steps made it clearly worse. Only
+    /// between generations. The momentum is dropped, so the next steps do not
+    /// head straight back the way that went wrong.
+    pub fn revert_to(&mut self, g: u32) -> Result<(), String> {
+        if self.results.iter().any(Option::is_some) {
+            return Err("a generation is in progress".into());
+        }
+        let theta = self.history.get(g as usize).ok_or("no such generation")?.theta.clone();
+        self.theta = theta;
+        self.m.iter_mut().for_each(|m| *m = 0.0);
+        Ok(())
+    }
+
     /// The current bot (what training has arrived at so far).
     pub fn champion_spec(&self) -> Spec {
         Spec { kind: self.s.base.kind.clone(), label: format!("{}-trained", self.s.base.label), genome: self.unscale(&self.theta) }
