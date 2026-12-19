@@ -71,6 +71,8 @@ interface Test {
   part?: number[];
   /** Clearly worse than the best test so far, so training went back to that generation's bot. */
   revertedTo?: number;
+  /** Every game's ratio (current / starting bot), for the spread. */
+  each?: number[];
 }
 /** All tests of this run, by generation: the real progress measure. */
 let tests: Test[] = [];
@@ -415,6 +417,13 @@ function drawScore(): void {
   const n = lastGen();
   let lo = 0.8, hi = 1.2;
   for (const t of tests) { lo = Math.min(lo, t.ratio - 2 * t.se); hi = Math.max(hi, t.ratio + 2 * t.se); }
+  // Single games spread far wider than the averages: show the middle 90% of
+  // them, and pin the rest to the edge, so the averages stay readable.
+  const all = tests.flatMap((t) => t.each ?? []).sort((a, b) => a - b);
+  if (all.length) {
+    lo = Math.min(lo, all[Math.floor(all.length * 0.05)]);
+    hi = Math.max(hi, all[Math.min(all.length - 1, Math.floor(all.length * 0.95))]);
+  }
   lo = Math.max(0, lo - 0.03);
   hi += 0.03;
   const px = (g: number) => PAD.l + (g / n) * (w - PAD.l - PAD.r);
@@ -445,6 +454,17 @@ function drawScore(): void {
     if (g < 0 || g > n || (g === 0 && a === 0.12)) continue;
     x.fillStyle = `rgba(110,231,255,${a})`;
     x.fillRect(px(g) - 6, PAD.t, 12, h - PAD.t - PAD.b);
+  }
+  // Every single test game (current / starting bot in that game).
+  const jw = Math.min(7, ((w - PAD.l - PAD.r) / n) * TEST_EVERY * 0.3);
+  for (const t of tests) {
+    (t.each ?? []).forEach((v, i) => {
+      const out = v < lo || v > hi;
+      const y = py(Math.max(lo, Math.min(hi, v)));
+      const dx = (((i * 7919) % 97) / 96 - 0.5) * 2 * jw;
+      x.fillStyle = out ? 'rgba(143,156,255,.25)' : 'rgba(143,156,255,.45)';
+      x.beginPath(); x.arc(px(t.gen) + dx, y, 1.8, 0, Math.PI * 2); x.fill();
+    });
   }
   // Tests: the progress line, with ±2 standard errors. After a rollback the
   // line drops back (dashed) to the bot training went back to.
@@ -489,6 +509,10 @@ function genTip(g: number): string {
     lines.push(g === 0
       ? `The starting bot against itself: **${t.ratio.toFixed(2)}× ± ${t.se.toFixed(2)}** over ${t.games} fresh games.\nThat ± range is pure luck: later tests need to clear it.`
       : `Test: **${t.ratio.toFixed(2)}× ± ${t.se.toFixed(2)}** the starting bot over ${t.games} fresh games${isGood(t) ? ' · clearly better' : ''}`);
+    if (t.each?.length) {
+      const e = [...t.each].sort((a, b) => a - b);
+      lines.push(`Better in ${e.filter((v) => v > 1).length} of ${e.length} games · single games from ${e[0].toFixed(2)}× to ${e[e.length - 1].toFixed(2)}× (the dots)`);
+    }
     if (t.revertedTo != null) lines.push(`Clearly worse than the best test so far, so training **went back** to the bot of generation ${t.revertedTo}.`);
   } else if (g > 0) lines.push(`Not tested (every ${TEST_EVERY} generations).`);
   const h = state!.history[g - 1];
@@ -803,6 +827,7 @@ async function runTest(): Promise<string> {
       cur: [0, 1, 2].map((k) => avg((r) => r.c[3 + k])),
       start: [0, 1, 2].map((k) => avg((r) => r.s[3 + k])),
       part: [0, 1, 2].map((k) => avg((r) => r.c[k]) / Math.max(1e-9, avg((r) => r.s[k]))),
+      each: ratios.map((v) => Math.round(v * 1000) / 1000),
     };
     tests = [...tests.filter((o) => o.gen !== gen), t].sort((a, b) => a.gen - b.gen);
     persistRun();

@@ -92,7 +92,7 @@ so there is no backpropagation; the gradient is *estimated* from games instead:
 
 **Measuring progress**: before the first generation (the *baseline*) and every 5 generations (and on pause),
 the current bot and the run's unchanged starting bot, 20 of each, play 24 fresh games (seeds never used in
-training) among the built-ins, compared game by game. That test is the lab's progress line, with ±2 standard
+training) among the built-ins, compared game by game. That test is the lab's progress line (every game a dot), with ±2 standard
 errors. The baseline is the starting bot against itself, so its ± range shows what luck alone looks like.
 Clicking a generation shows its test per part: time alive, typical leaderboard place (from the top-heavy
 average) and size as a share of the leader's mass. The in-training score (current bot vs the 3 start bots inside
