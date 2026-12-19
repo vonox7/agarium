@@ -27,13 +27,13 @@ const PART_TIPS = [
   '**Leaderboard place**\nTop-heavy: 1st place counts 1, 2nd ½, 3rd ⅓, 10th 1/10…\nBeing on top is worth far more than being 20th.',
   '**Size**\nMass as a share of the current leader’s mass.',
 ];
-const C = { now: '#ffd24f', trend: '#ffd24f', dots: 'rgba(143,156,255,.4)', grid: 'rgba(120,150,220,.14)' };
+const C = { test: '#ffd24f', good: '#5ee08a', inner: 'rgba(170,180,215,.5)', grid: 'rgba(120,150,220,.14)' };
 /** A run's fixed shape: center + 12 pairs of trial changes (24 for nets), 2-minute games, 3 copies each. */
 const PAIRS = 12;
 const COPIES = 3;
 const MINUTES = 2;
-/** Test the current bot against the built-in every this many generations. */
-const TEST_EVERY = 10;
+/** Test the current bot against the starting bot in fresh games every this many generations. */
+const TEST_EVERY = 5;
 const TEST_GAMES = 24;
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string): T => document.querySelector<T>(s)!;
@@ -60,9 +60,12 @@ const gameMs: number[] = [];
 /** Net weights view: change since the start, or the weights themselves. */
 let netMode: 'change' | 'weights' = 'change';
 
-/** Result of the last test against the built-in strategy. */
+/** One test of the current bot against the starting bot in fresh games (gen 0 = the baseline, before any training). */
 interface Test { gen: number; ratio: number; se: number; z: number; games: number; base: string; text: string }
-let test: Test | null = null;
+/** All tests of this run, by generation: the real progress measure. */
+let tests: Test[] = [];
+const latest = (): Test | null => tests.at(-1) ?? null;
+const isGood = (t: Test): boolean => t.gen > 0 && t.z >= 2.5 && t.ratio >= 1.03;
 let testing = false;
 
 const prefs = {
@@ -130,11 +133,10 @@ export function initLab(hooks: LabHooks): void {
   chart.onmousemove = (e) => {
     hoverGen = genAt(chart, e.offsetX);
     drawScore();
-    const g = state?.history[hoverGen];
-    if (g) showTip(genTip(hoverGen), e.clientX, e.clientY); else hideTip();
+    if (hoverGen >= 0) showTip(genTip(hoverGen), e.clientX, e.clientY); else hideTip();
   };
   chart.onmouseleave = () => { hoverGen = -1; hideTip(); drawScore(); };
-  chart.onclick = (e) => { const g = genAt(chart, e.offsetX); if (g >= 0) { selected = g; draw(); renderGen(); } };
+  chart.onclick = (e) => { const g = genAt(chart, e.offsetX); if (g >= 1 && state?.history[g - 1]) { selected = g - 1; draw(); renderGen(); } };
   const genes = $<HTMLCanvasElement>('#labGenes');
   genes.onmousemove = (e) => { const t = geneTip(genes, e.offsetX, e.offsetY); if (t) showTip(t, e.clientX, e.clientY); else hideTip(); };
   genes.onmouseleave = hideTip;
@@ -200,7 +202,7 @@ function start(): void {
     refresh();
     selected = -1;
     elapsed = 0;
-    test = null;
+    tests = [];
   }
   running = true;
   pausing = false;
@@ -220,7 +222,7 @@ function reset(): void {
   H.pool.clearQueue();
   running = pausing = testing = false;
   state = null;
-  test = null;
+  tests = [];
   H.W.train_clear();
   localStorage.removeItem(RUN_KEY);
   $('#labSaveMsg').textContent = '';
@@ -235,8 +237,22 @@ function refresh(): void {
   state = JSON.parse(out(H.W.train_state())) as TrainState | null;
 }
 
+function stopRunning(failed = ''): void {
+  running = pausing = false;
+  if (failed) error = failed;
+  syncForm();
+}
+
 async function runGeneration(id: number): Promise<void> {
   if (!state) return;
+  // Baseline: before any training, the unchanged starting bot plays the same
+  // fresh games as the test, against itself. It is 1.00x by definition, and its
+  // ± range shows how much of a test result can be luck.
+  if (state.gen === 0 && !tests.length) {
+    const failed = await runTest();
+    if (id !== runId) return;
+    if (failed || pausing) return stopRunning(failed);
+  }
   const g = state.gen;
   const jobs: string[] = [];
   for (let k = 0; k < state.games; k++) jobs.push(out(H.W.train_job(g, k)));
@@ -263,15 +279,10 @@ async function runGeneration(id: number): Promise<void> {
   if (selected === state!.history.length - 2 || selected < 0) selected = state!.history.length - 1;
   draw();
   renderGen();
-  // Every few generations (and when pausing): is it really better than the built-in?
-  if (!failed && canPropose() === null && (state!.gen % TEST_EVERY === 0 || pausing)) await runTest();
+  // Every few generations (and when pausing): how good is it really, in fresh games?
+  if (!failed && (state!.gen % TEST_EVERY === 0 || pausing) && latest()?.gen !== state!.gen) failed = await runTest();
   if (id !== runId) return;
-  if (failed || pausing) {
-    running = pausing = false;
-    if (failed) error = failed;
-    syncForm();
-    return;
-  }
+  if (failed || pausing) return stopRunning(failed);
   syncForm();
   void runGeneration(id);
 }
@@ -324,10 +335,17 @@ function statusHtml(): string {
   return parts.join(' · ');
 }
 
-// ---- scores relative to the starting bot ---------------------------------------
+// ---- scores -------------------------------------------------------------------
+//
+// Two measures, and only one of them is fair:
+// * tests: the current bot against the unchanged starting bot, 20 each, in
+//   fresh games (new seeds) among the built-ins. This is the progress line.
+// * in training: the current bot against the 3 "start" bots inside the
+//   training games. Most bots there are near-copies of the current bot, so
+//   the start bot is judged in a crowd that drifts with training; that number
+//   is noisy and runs low (it can show 0.8x while the test shows 1.3x).
 
-/** The starting bot's average over all generations so far: the 1.0 reference.
- *  (One generation's measurement of it is noisy; the long-run average is not.) */
+/** The starting bot's average in the training games: the 1.0 reference for the in-training numbers. */
 function reference(): { total: number; part: number[]; raw: number[] } {
   const h = state?.history ?? [];
   const n = Math.max(1, h.length);
@@ -337,18 +355,13 @@ function reference(): { total: number; part: number[]; raw: number[] } {
   return { total, part, raw };
 }
 
-/** The current bot's score per generation (relative to the start), and its trend. */
-function series(): { now: number[]; trend: number[] } {
-  const h = state?.history ?? [];
+/** The current bot's in-training score per generation, relative to the start bot there. */
+function inTraining(): number[] {
   const ref = reference().total;
-  const now = h.map((g) => g.t[0] / ref);
-  // Trend: average of the last 5 generations.
-  const trend = now.map((_, i) => {
-    const w = now.slice(Math.max(0, i - 4), i + 1);
-    return w.reduce((a, b) => a + b, 0) / w.length;
-  });
-  return { now, trend };
+  return (state?.history ?? []).map((g) => g.t[0] / ref);
 }
+
+const testAt = (gen: number): Test | undefined => tests.find((t) => t.gen === gen);
 
 // ---- charts ---------------------------------------------------------------
 
@@ -368,12 +381,15 @@ function sizeCanvas(c: HTMLCanvasElement, h: number): CanvasRenderingContext2D {
 
 const PAD = { l: 44, r: 12, t: 12, b: 26 };
 
+/** The chart's x axis: generations 0 (baseline) .. last. */
+const lastGen = (): number => Math.max(1, state?.history.length ?? 0, latest()?.gen ?? 0);
+
+/** Generation under x (0 = baseline), or -1. */
 function genAt(c: HTMLCanvasElement, x: number): number {
-  const n = state?.history.length ?? 0;
-  if (!n) return -1;
+  if (!state || (!state.history.length && !tests.length)) return -1;
+  const n = lastGen();
   const w = c.clientWidth - PAD.l - PAD.r;
-  const i = Math.round(((x - PAD.l) / w) * Math.max(1, n - 1));
-  return Math.max(0, Math.min(n - 1, i));
+  return Math.max(0, Math.min(n, Math.round(((x - PAD.l) / w) * n)));
 }
 
 function draw(): void {
@@ -388,21 +404,20 @@ function drawScore(): void {
   const w = c.clientWidth;
   const hist = state?.history ?? [];
   x.font = '12px ui-sans-serif, system-ui, sans-serif';
-  if (!hist.length) {
+  if (!hist.length && !tests.length) {
     x.fillStyle = '#8592b8';
     x.textAlign = 'center';
-    x.fillText(state ? 'Generation 1 is playing…' : 'Each generation adds a point here. Press Start training.', w / 2, h / 2);
+    x.fillText(!state ? 'Press Start training. First, the starting bot is measured in fresh games (the baseline).' : testing ? `Baseline: the starting bot plays ${TEST_GAMES} fresh games…` : 'Generation 1 is playing…', w / 2, h / 2);
     return;
   }
-  const n = hist.length;
-  const ref = reference().total;
-  const { now, trend } = series();
-  let lo = 0.6, hi = 1.4;
-  for (const v of now) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
-  for (const g of hist) for (const v of g.totals.slice(1)) { lo = Math.min(lo, v / ref); hi = Math.max(hi, v / ref); }
-  lo = Math.max(0, lo - 0.05);
-  hi += 0.05;
-  const px = (i: number) => PAD.l + (n === 1 ? (w - PAD.l - PAD.r) / 2 : (i / (n - 1)) * (w - PAD.l - PAD.r));
+  const n = lastGen();
+  const inner = inTraining();
+  let lo = 0.8, hi = 1.2;
+  for (const t of tests) { lo = Math.min(lo, t.ratio - 2 * t.se); hi = Math.max(hi, t.ratio + 2 * t.se); }
+  for (const v of inner) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  lo = Math.max(0, lo - 0.03);
+  hi += 0.03;
+  const px = (g: number) => PAD.l + (g / n) * (w - PAD.l - PAD.r);
   const py = (v: number) => PAD.t + (1 - (v - lo) / (hi - lo)) * (h - PAD.t - PAD.b);
   // Grid + axis.
   x.strokeStyle = C.grid;
@@ -416,7 +431,7 @@ function drawScore(): void {
   }
   x.textAlign = 'center';
   const every = Math.max(1, Math.ceil(n / 10));
-  for (let i = 0; i < n; i += every) x.fillText(String(i + 1), px(i), h - 8);
+  for (let g = 0; g <= n; g += every) x.fillText(String(g), px(g), h - 8);
   // The starting bot: 1.0 by definition.
   x.setLineDash([5, 4]);
   x.strokeStyle = 'rgba(255,255,255,.55)';
@@ -426,44 +441,57 @@ function drawScore(): void {
   x.fillStyle = 'rgba(255,255,255,.6)';
   x.fillText('starting bot', w - PAD.r - 4, py(1) + 14);
   // Selected / hovered generation.
-  for (const [g, a] of [[selected, 0.12], [hoverGen, 0.08]] as const) {
-    if (g < 0 || g >= n) continue;
+  for (const [g, a] of [[selected + 1, 0.12], [hoverGen, 0.08]] as const) {
+    if (g < 0 || g > n || (g === 0 && a === 0.12)) continue;
     x.fillStyle = `rgba(110,231,255,${a})`;
     x.fillRect(px(g) - 6, PAD.t, 12, h - PAD.t - PAD.b);
   }
-  // Every trial change's score: shows how noisy one generation is.
-  x.fillStyle = C.dots;
-  hist.forEach((g, i) => { for (const v of g.totals.slice(1)) { x.beginPath(); x.arc(px(i), py(v / ref), 1.6, 0, Math.PI * 2); x.fill(); } });
-  const line = (v: number[], color: string, width: number, alpha = 1) => {
-    x.globalAlpha = alpha;
-    x.strokeStyle = color; x.lineWidth = width;
+  // In training: faint, it is not a fair comparison (see above).
+  if (inner.length) {
+    x.strokeStyle = C.inner;
+    x.lineWidth = 1;
     x.beginPath();
-    v.forEach((y, i) => { if (i === 0) x.moveTo(px(i), py(y)); else x.lineTo(px(i), py(y)); });
+    inner.forEach((v, i) => { if (i === 0) x.moveTo(px(i + 1), py(v)); else x.lineTo(px(i + 1), py(v)); });
     x.stroke();
-    x.fillStyle = color;
-    if (n === 1) { x.beginPath(); x.arc(px(0), py(v[0]), 3, 0, Math.PI * 2); x.fill(); }
-    x.globalAlpha = 1;
-  };
-  line(now, C.now, 1.2, 0.5);
-  line(trend, C.trend, 3);
-  // Where the built-in tests happened.
-  if (test && test.gen <= n) {
-    const i = test.gen - 1;
-    x.fillStyle = test.z >= 2.5 && test.ratio >= 1.03 ? '#5ee08a' : '#8592b8';
-    x.beginPath(); x.arc(px(i), py(trend[i]), 5, 0, Math.PI * 2); x.fill();
+    if (inner.length === 1) { x.fillStyle = C.inner; x.beginPath(); x.arc(px(1), py(inner[0]), 2, 0, Math.PI * 2); x.fill(); }
+  }
+  // Tests: the progress line, with ±2 standard errors.
+  x.strokeStyle = C.test;
+  x.lineWidth = 3;
+  x.beginPath();
+  tests.forEach((t, i) => { if (i === 0) x.moveTo(px(t.gen), py(t.ratio)); else x.lineTo(px(t.gen), py(t.ratio)); });
+  x.stroke();
+  for (const t of tests) {
+    const col = isGood(t) ? C.good : C.test;
+    x.strokeStyle = col;
+    x.lineWidth = 1.5;
+    x.beginPath(); x.moveTo(px(t.gen), py(t.ratio - 2 * t.se)); x.lineTo(px(t.gen), py(t.ratio + 2 * t.se)); x.stroke();
+    for (const e of [-2, 2]) { x.beginPath(); x.moveTo(px(t.gen) - 4, py(t.ratio + e * t.se)); x.lineTo(px(t.gen) + 4, py(t.ratio + e * t.se)); x.stroke(); }
+    x.fillStyle = col;
+    x.beginPath(); x.arc(px(t.gen), py(t.ratio), 4.5, 0, Math.PI * 2); x.fill();
+  }
+  if (testing) {
+    x.textAlign = 'right';
+    x.fillStyle = C.test;
+    x.fillText(`testing in ${TEST_GAMES} fresh games…`, w - PAD.r - 4, PAD.t + 12);
   }
 }
 
-function genTip(i: number): string {
-  const { now, trend } = series();
-  const g = state!.history[i];
-  return [
-    `**Generation ${i + 1}**`,
-    `Current bot: **${now[i].toFixed(2)}×** the starting bot this generation`,
-    `Trend (last 5 generations): **${trend[i].toFixed(2)}×**`,
-    `It moved ${(g.step * 100).toFixed(2)}% of the gene ranges after this generation.`,
-    '**Click** for the details and its games.',
-  ].join('\n');
+function genTip(g: number): string {
+  const t = testAt(g);
+  const lines = [g === 0 ? '**Baseline** (before training)' : `**Generation ${g}**`];
+  if (t) {
+    lines.push(g === 0
+      ? `The starting bot against itself: **${t.ratio.toFixed(2)}× ± ${t.se.toFixed(2)}** over ${t.games} fresh games.\nThat ± range is pure luck: later tests need to clear it.`
+      : `Test: **${t.ratio.toFixed(2)}× ± ${t.se.toFixed(2)}** the starting bot over ${t.games} fresh games${isGood(t) ? ' · clearly better' : ''}`);
+  } else if (g > 0) lines.push(`Not tested (every ${TEST_EVERY} generations).`);
+  const h = state!.history[g - 1];
+  if (h) {
+    lines.push(`In training: ${inTraining()[g - 1].toFixed(2)}× (noisy, runs low)`);
+    lines.push(`It moved ${(h.step * 100).toFixed(2)}% of the gene ranges after this generation.`);
+    lines.push('**Click** for the details and its games.');
+  }
+  return lines.join('\n');
 }
 
 // ---- genes --------------------------------------------------------------------
@@ -665,10 +693,10 @@ function renderGen(): void {
   const total = g.t[0] / ref.total;
   const games = Array.from({ length: state.games }, (_, k) => `<button data-game="${k}" data-tip="**Watch game ${k + 1}** of generation ${selected + 1}\nThe current bot is “g${selected + 1}·#1”, its trial changes #2, #3…, the starting bot is “start”.">Game ${k + 1}</button>`).join('');
   el.innerHTML = `
-    <h3>Generation ${selected + 1}</h3>
+    <h3>Generation ${selected + 1}${testAt(selected + 1) ? ` · test: ${testAt(selected + 1)!.ratio.toFixed(2)}× ± ${testAt(selected + 1)!.se.toFixed(2)}` : ''}</h3>
     <table class="labparts"><tr><th></th><th>Starting bot</th><th>Current bot</th><th>Change</th></tr>${rows}
     <tr class="tot"><td>Score</td><td>1.00×</td><td>${total.toFixed(2)}×</td><td class="${total >= 1 ? 'up' : 'down'}">${pct(total)}</td></tr></table>
-    <p class="hint">Starting bot = its average over all ${state.history.length} generations, so it is 1.00× by definition. Current bot = this one generation’s games, so expect about ±10% of luck; the trend line in the chart smooths that out. Place: 100 = always 1st, 50 = always 2nd.</p>
+    <p class="hint">These are the training games: starting bot = its average there over all ${state.history.length} generations (1.00× by definition), current bot = this one generation. Most bots in these games are copies of the current bot, so this is noisy and runs low; the fresh-game tests (thick line) are the fair measure. Place: 100 = always 1st, 50 = always 2nd.</p>
     <div class="labgames"><span class="hint">Watch its games:</span> ${games}</div>`;
   el.querySelector('.labgames')!.addEventListener('click', (e) => {
     const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-game]');
@@ -717,69 +745,85 @@ function canPropose(): string | null {
   return null;
 }
 
-/** Plays the current bot against the built-in in fresh games, paired game by game. */
-async function runTest(): Promise<void> {
-  if (!state || testing || canPropose() !== null) return;
+/** Plays the current bot against the starting bot in fresh games, paired game by
+ *  game, and adds the result to `tests`. Returns an error message, or ''. */
+async function runTest(): Promise<string> {
+  if (!state || testing) return '';
   testing = true;
   renderPropose();
+  drawScore();
   const id = runId;
   const base = state.label;
   const gen = state.gen;
-  const champ = out(H.W.train_champion()).replace(/^label = .*$/m, 'label = lab-current');
+  const w = state.weights;
+  // The run's exact starting genome (a built-in may have changed since the run began).
+  const startText = out(H.W.train_start());
+  const start = startText.replace(/^label = .*$/m, 'label = lab-start');
+  // Baseline: exactly the starting bot on both sides (the champion would differ by rounding).
+  const champ = (gen === 0 ? startText : out(H.W.train_champion())).replace(/^label = .*$/m, 'label = lab-current');
   const others = BUILTIN.filter((b) => b !== base).map((b) => `${b}:${b === 'neural' || b === 'radar' ? 15 : 20}`);
-  const roster = [`lab-current:20`, `${base}:20`, ...others].join(', ');
-  const strategiesText = [H.pool.strategies, champ].filter(Boolean).join('\n%%\n');
+  const roster = ['lab-current:20', 'lab-start:20', ...others].join(', ');
+  const strategiesText = [H.pool.strategies, champ, start].filter(Boolean).join('\n%%\n');
   const seed0 = 900_000_000 + Math.floor(Math.random() * 1e6);
+  let failed = '';
   try {
     const ratios = await Promise.all(Array.from({ length: TEST_GAMES }, async (_, k) => {
       const r = await H.pool.run({ type: 'compare', job: `seed=${seed0 + k}\nticks=${MINUTES * 1500}\nroster=${roster}\n`, strategies: strategiesText });
       const tot = (l: string) => {
         const line = r.text!.trim().split('\n').find((x) => x.startsWith(`${l}\t`))!;
         const v = line.split('\t')[2].split(' ').map(Number);
-        return (v[0] + v[1] + v[2]) / 3;
+        return (v[0] * w[0] + v[1] * w[1] + v[2] * w[2]) / Math.max(1e-9, w[0] + w[1] + w[2]);
       };
-      return tot('lab-current') / tot(base);
+      return tot('lab-current') / tot('lab-start');
     }));
-    if (id !== runId) return;
+    if (id !== runId) return '';
     const n = ratios.length;
     const mean = ratios.reduce((a, b) => a + b, 0) / n;
     const sd = Math.sqrt(ratios.reduce((a, b) => a + (b - mean) ** 2, 0) / (n - 1));
     const se = sd / Math.sqrt(n);
-    test = { gen, ratio: mean, se, z: (mean - 1) / se, games: n, base, text: champ.replace(/^label = .*$/m, `label = ${base}`) };
+    const t: Test = { gen, ratio: mean, se, z: (mean - 1) / se, games: n, base, text: champ.replace(/^label = .*$/m, `label = ${base}`) };
+    tests = [...tests.filter((o) => o.gen !== gen), t].sort((a, b) => a.gen - b.gen);
+    persistRun();
   } catch (e) {
-    if (id === runId) error = e instanceof Error ? e.message : String(e);
+    if (id === runId) failed = error = e instanceof Error ? e.message : String(e);
   } finally {
     if (id === runId) testing = false;
-    renderPropose();
+    syncForm();
     drawScore();
+    if (selected >= 0) renderGen();
   }
+  return failed;
 }
 
 function renderPropose(): void {
   const why = canPropose();
+  const test = latest();
   const testBtn = $<HTMLButtonElement>('#labTest');
   const pr = $<HTMLButtonElement>('#labPR');
   const msg = $('#labTestMsg');
-  testBtn.disabled = testing || why !== null;
+  testBtn.disabled = testing || !state;
   testBtn.textContent = testing ? 'Testing…' : 'Test now';
-  const good = !!test && test.z >= 2.5 && test.ratio >= 1.03;
+  const good = !!test && isGood(test);
   pr.disabled = !good || why !== null;
   pr.textContent = state && BUILTIN.includes(state.label) ? `Propose as the new built-in ${state.label}` : 'Propose as a new built-in';
+  const vs = state ? (BUILTIN.includes(state.label) ? `the built-in ${state.label}` : `your ${state.label}`) : '';
   let reason: string;
   if (why) reason = why;
-  else if (testing) reason = `Playing ${TEST_GAMES} fresh games against the built-in ${state!.label}…`;
-  else if (!test) reason = `Not tested yet. Every ${TEST_EVERY} generations (and when you pause), the current bot plays ${TEST_GAMES} fresh games against the built-in ${state!.label}.`;
-  else if (good) reason = `Clearly better: ${test.ratio.toFixed(2)}× ± ${test.se.toFixed(2)} the built-in ${test.base} over ${test.games} fresh games (generation ${test.gen}).\nOpens GitHub with the new genome file ready; you then propose the change as a pull request.`;
-  else reason = `Not clearly better yet: ${test.ratio.toFixed(2)}× ± ${test.se.toFixed(2)} the built-in ${test.base} over ${test.games} fresh games (generation ${test.gen}).\nNeeded: at least +3% and more than 2.5 × the ± range above 1.0, so it is not luck.`;
+  else if (testing) reason = `Playing ${TEST_GAMES} fresh games against ${vs}…`;
+  else if (!test || test.gen === 0) reason = `Not tested yet. Every ${TEST_EVERY} generations (and when you pause), the current bot plays ${TEST_GAMES} fresh games against ${vs}.`;
+  else if (good) reason = `Clearly better: ${test.ratio.toFixed(2)}× ± ${test.se.toFixed(2)} ${vs} over ${test.games} fresh games (generation ${test.gen}).\nOpens GitHub with the new genome file ready; you then propose the change as a pull request.`;
+  else reason = `Not clearly better yet: ${test.ratio.toFixed(2)}× ± ${test.se.toFixed(2)} ${vs} over ${test.games} fresh games (generation ${test.gen}).\nNeeded: at least +3% and more than 2.5 × the ± range above 1.0, so it is not luck.`;
   $('#labPRWrap').dataset.tip = `**${pr.textContent}**\n${reason}`;
-  msg.innerHTML = why ? esc(why)
-    : testing ? 'Testing against the built-in…'
-    : test ? `<b class="${good ? 'up' : ''}">${test.ratio.toFixed(2)}× ± ${test.se.toFixed(2)}</b> vs the built-in ${esc(test.base)} (generation ${test.gen}, ${test.games} fresh games)${good ? ' · clearly better' : ' · could still be luck'}`
-    : `Tested every ${TEST_EVERY} generations.`;
+  msg.innerHTML = !state ? `Before training, and every ${TEST_EVERY} generations, the bot plays ${TEST_GAMES} fresh games against the starting bot.`
+    : testing ? `Testing against ${esc(vs)}…`
+    : !test ? `Tested every ${TEST_EVERY} generations.`
+    : test.gen === 0 ? `Baseline: ${test.ratio.toFixed(2)}× ± ${test.se.toFixed(2)}, the starting bot against itself (pure luck). Next test after generation ${TEST_EVERY}.`
+    : `<b class="${good ? 'up' : ''}">${test.ratio.toFixed(2)}× ± ${test.se.toFixed(2)}</b> vs ${esc(vs)} (generation ${test.gen}, ${test.games} fresh games)${good ? ' · clearly better' : ' · could still be luck'}${why && state.history.length ? `<br>${esc(why)}` : ''}`;
 }
 
 function openPR(): void {
-  if (!test || !state) return;
+  const test = latest();
+  if (!test || !state || !isGood(test) || canPropose() !== null) return;
   const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '').replace(/^(\d{8})(\d{4})$/, '$1-$2');
   const file = `crates/bots/presets/${test.base}/${stamp}-x${test.ratio.toFixed(2)}.genome`;
   const header = [
@@ -803,7 +847,7 @@ function persistRun(): void {
   const n = H.W.train_save();
   if (!n) return;
   try {
-    localStorage.setItem(RUN_KEY, JSON.stringify({ text: out(n), elapsed, test }));
+    localStorage.setItem(RUN_KEY, JSON.stringify({ text: out(n), elapsed, tests }));
   } catch {
     // Over the storage quota: the run just won't survive a reload.
   }
@@ -813,13 +857,13 @@ function restoreRun(): void {
   const raw = localStorage.getItem(RUN_KEY);
   if (!raw) return;
   try {
-    const saved = JSON.parse(raw) as { text: string; elapsed: number; test?: Test | null };
+    const saved = JSON.parse(raw) as { text: string; elapsed: number; tests?: Test[]; test?: Test | null };
     input(saved.text);
     const r = H.W.train_load();
     if (r < 0) throw new Error(out(-r));
     refresh();
     elapsed = saved.elapsed;
-    test = saved.test ?? null;
+    tests = saved.tests ?? (saved.test ? [saved.test] : []);
     selected = (state?.history.length ?? 0) - 1;
     syncForm();
   } catch (e) {
@@ -838,7 +882,7 @@ function saveChampion(): void {
   if (problem) { msg.innerHTML = `<span class="err">${esc(problem)}</span>`; return; }
   const p = parse(out(H.W.train_champion()));
   if (!p) return;
-  addStrategy(name, p.kind, p.genome, { from: state.label, score: series().trend.at(-1) });
+  addStrategy(name, p.kind, p.genome, { from: state.label, score: latest()?.gen ? latest()!.ratio : undefined });
   msg.innerHTML = `Saved as <b>${esc(name)}</b>. Find it under My strategies.`;
   $<HTMLInputElement>('#labName').value = freeName(`${state.label.replace(/-t\d+$/, '')}-t`);
 }
@@ -885,7 +929,7 @@ function renderMine(): void {
     return;
   }
   const date = (t: number) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-  el.innerHTML = `<table class="mine"><tr><th>Name</th><th>Algorithm</th><th>Origin</th><th data-tip="**Score when saved**\nTrend of the current bot, relative to the strategy it was trained from (1.0 = no better).">Score</th><th>Saved</th><th></th></tr>
+  el.innerHTML = `<table class="mine"><tr><th>Name</th><th>Algorithm</th><th>Origin</th><th data-tip="**Score when saved**\nThe last fresh-game test against the strategy it was trained from (1.0 = no better).">Score</th><th>Saved</th><th></th></tr>
     ${list.map((s: MyStrategy) => `<tr>
       <td><span class="dot" style="background:${strategyCss(s.name)}"></span><b>${esc(s.name)}</b></td>
       <td>${esc(s.kind)}</td>

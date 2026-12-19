@@ -90,12 +90,20 @@ so there is no backpropagation; the gradient is *estimated* from games instead:
   with every weight. (The first design summed sectors into x/y through tanh units, which saturated: the direction
   snapped to compass points, weight changes did nothing, and training only made it worse.)
 
-**Proposing a better built-in**: every 10 generations (and on pause) the current bot plays 24 fresh games
-(seeds never used in training) against the built-in it started from, compared game by game. When it is clearly
-better (≥ +3% and more than 2.5 standard errors above 1.0), *Propose as the new built-in* opens GitHub with a new
-file `crates/bots/presets/<name>/<date>-x<score>.genome` ready to commit as a pull request. `build.rs` embeds the
-newest file per folder as that built-in's genome. With 40 generations in a quick check, hunter reached about
-1.25–1.3×, neural 1.1× and radar 1.12× the built-in (radar 1.16× after 100 generations), all on fresh games.
+**Measuring progress**: before the first generation (the *baseline*) and every 5 generations (and on pause),
+the current bot and the run's unchanged starting bot, 20 of each, play 24 fresh games (seeds never used in
+training) among the built-ins, compared game by game. That test is the lab's progress line, with ±2 standard
+errors. The baseline is the starting bot against itself, so its ± range shows what luck alone looks like.
+The in-training score (current bot vs the 3 start bots inside the training games) is shown only faintly: most
+bots in those games are near-copies of the current bot, so the start bot is judged in a crowd that drifts with
+training. That number is noisy and runs low (hunter showed 0.94× there while the fresh test showed 1.37×).
+
+**Proposing a better built-in**: when the latest test is clearly better (≥ +3% and more than 2.5 standard
+errors above 1.0) for a run started from a built-in with the default weights, *Propose as the new built-in*
+opens GitHub with a new file `crates/bots/presets/<name>/<date>-x<score>.genome` ready to commit as a pull
+request. `build.rs` embeds the newest file per folder as that built-in's genome. After 40 generations (lab
+settings, 48 fresh games each): hunter 1.37×, neural 1.14×, radar 1.13×, farmer 1.10×, coward 1.08× the
+built-in it started from, all more than 4 standard errors above 1.0.
 
 The lab has three tabs:
 

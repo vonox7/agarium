@@ -1148,6 +1148,13 @@ pub extern "C" fn train_champion() -> usize {
     with(|a| a.put(j))
 }
 
+/// Page: the run's starting bot as a genome file (exact, unlike the JSON).
+#[unsafe(no_mangle)]
+pub extern "C" fn train_start() -> usize {
+    let j = TRAINER.with(|t| t.borrow().as_ref().map_or(String::new(), |t| t.s.base.to_text()));
+    with(|a| a.put(j))
+}
+
 // ---- the user's strategies, comparisons, saved runs ---------------------
 
 /// Sets the user's strategies: genome texts in `in_buf`, separated by a line
