@@ -77,6 +77,8 @@ interface Test {
 /** All tests of this run, by generation: the real progress measure. */
 let tests: Test[] = [];
 const latest = (): Test | null => tests.at(-1) ?? null;
+/** What a test says the bot is worth: its ratio; the baseline is exactly 1.0 (the starting bot against itself). */
+const level = (t: Test): number => (t.gen === 0 ? 1 : t.ratio);
 /** The test that describes the current bot (after a rollback: the one it went back to). */
 const currentTest = (): Test | null => {
   const t = latest();
@@ -158,12 +160,40 @@ export function initLab(hooks: LabHooks): void {
   genes.onmousemove = (e) => { const t = geneTip(genes, e.offsetX, e.offsetY); if (t) showTip(t, e.clientX, e.clientY); else hideTip(); };
   genes.onmouseleave = hideTip;
   addEventListener('resize', () => { if (!$('#lab').classList.contains('hidden')) draw(); });
+  // The chart's box changes height with the table below it.
+  let boxH = 0;
+  new ResizeObserver(() => {
+    const hh = $('#labChartBox').clientHeight;
+    if (hh !== boxH) { boxH = hh; if (hh > 0) drawScore(); }
+  }).observe($('#labChartBox'));
+  // ← / → : previous / next generation (Shift: ±5, a test apart), Home / End.
+  addEventListener('keydown', (e) => {
+    if ($('#lab').classList.contains('hidden') || currentTab !== 'train' || !state?.history.length) return;
+    const t = e.target as HTMLElement;
+    if (t instanceof HTMLInputElement || t instanceof HTMLSelectElement || e.metaKey || e.ctrlKey || e.altKey) return;
+    const n = state.history.length;
+    let g = selected < 0 ? n - 1 : selected;
+    const d = e.shiftKey ? TEST_EVERY : 1;
+    if (e.key === 'ArrowLeft') g -= d;
+    else if (e.key === 'ArrowRight') g += d;
+    else if (e.key === 'Home') g = 0;
+    else if (e.key === 'End') g = n - 1;
+    else return;
+    e.preventDefault();
+    selected = Math.max(0, Math.min(n - 1, g));
+    hideTip();
+    draw();
+    renderGen();
+  });
   initCompare({ pool: H.pool, openReplay: H.openReplay, weights: () => prefs.w, color: (n) => strategyCss(n) });
   onStrategiesChange(() => { renderFrom(); renderMine(); renderCompare(); });
   renderFrom();
   renderMine();
   restoreRun();
 }
+
+/** A training run is playing games right now. */
+export const trainingRunning = (): boolean => running;
 
 export function openLab(tab?: string): void {
   $('#lab').classList.remove('hidden');
@@ -403,7 +433,8 @@ function draw(): void {
 
 function drawScore(): void {
   const c = $<HTMLCanvasElement>('#labChart');
-  const h = 260;
+  // Fills its box (the layout gives the chart whatever height is left).
+  const h = Math.max(180, Math.round($('#labChartBox').clientHeight || 260));
   const x = sizeCanvas(c, h);
   const w = c.clientWidth;
   const hist = state?.history ?? [];
@@ -472,7 +503,8 @@ function drawScore(): void {
   tests.forEach((t, i) => {
     const prev = tests[i - 1];
     if (!prev) return;
-    const from = prev.revertedTo != null ? (testAt(prev.revertedTo)?.ratio ?? prev.ratio) : prev.ratio;
+    const to = prev.revertedTo != null ? testAt(prev.revertedTo) : undefined;
+    const from = to ? level(to) : prev.ratio;
     x.strokeStyle = C.test;
     x.beginPath(); x.moveTo(px(prev.gen), py(from)); x.lineTo(px(t.gen), py(t.ratio)); x.stroke();
   });
@@ -482,9 +514,9 @@ function drawScore(): void {
     x.setLineDash([3, 3]);
     x.strokeStyle = 'rgba(255,255,255,.7)';
     x.lineWidth = 1.5;
-    x.beginPath(); x.moveTo(px(t.gen), py(t.ratio)); x.lineTo(px(t.gen), py(back.ratio)); x.stroke();
+    x.beginPath(); x.moveTo(px(t.gen), py(t.ratio)); x.lineTo(px(t.gen), py(level(back))); x.stroke();
     x.setLineDash([]);
-    x.beginPath(); x.arc(px(t.gen), py(back.ratio), 4.5, 0, Math.PI * 2); x.stroke();
+    x.beginPath(); x.arc(px(t.gen), py(level(back)), 4.5, 0, Math.PI * 2); x.stroke();
   }
   for (const t of tests) {
     const col = t.revertedTo != null ? '#ff8a8a' : isGood(t) ? C.good : C.test;
@@ -513,7 +545,7 @@ function genTip(g: number): string {
       const e = [...t.each].sort((a, b) => a - b);
       lines.push(`Better in ${e.filter((v) => v > 1).length} of ${e.length} games · single games from ${e[0].toFixed(2)}× to ${e[e.length - 1].toFixed(2)}× (the dots)`);
     }
-    if (t.revertedTo != null) lines.push(`Clearly worse than the best test so far, so training **went back** to the bot of generation ${t.revertedTo}.`);
+    if (t.revertedTo != null) lines.push(`Clearly worse than the best test so far, so training **went back** to ${t.revertedTo ? `the bot of generation ${t.revertedTo}` : 'the starting bot'}.`);
   } else if (g > 0) lines.push(`Not tested (every ${TEST_EVERY} generations).`);
   const h = state!.history[g - 1];
   if (h) {
@@ -724,12 +756,13 @@ function renderGen(): void {
   const t = [...tests].reverse().find((o) => o.gen <= gen && o.gen > 0);
   let table = `<p class="hint">Not tested yet: tests run every ${TEST_EVERY} generations.</p>`;
   if (t?.cur && t.start && t.part) {
-    const raw = (k: number, v: number) => (k === 0 ? `${(v * 100).toFixed(0)}%` : k === 1 ? placeOf(v) : `${(v * 100).toFixed(0)}% of the leader`);
-    const rows = PARTS.map((p, k) => `<tr><td data-tip="${esc(PART_TIPS[k])}"><span class="tt">${p}</span> <span class="hint">weight ${state!.weights[k]}</span></td>
+    const raw = (k: number, v: number) => (k === 1 ? placeOf(v) : `${(v * 100).toFixed(0)}%`);
+    const label = ['Time alive', 'Leaderboard place (typical)', 'Size (share of the leader)'];
+    const rows = PARTS.map((_, k) => `<tr><td data-tip="${esc(PART_TIPS[k])}"><span class="tt">${label[k]}</span> <span class="hint">weight ${state!.weights[k]}</span></td>
       <td>${raw(k, t.start![k])}</td><td>${raw(k, t.cur![k])}</td><td class="${t.part![k] >= 1 ? 'up' : 'down'}">${pct(t.part![k])}</td></tr>`).join('');
     table = `<table class="labparts"><tr><th></th><th>Starting bot</th><th>Current bot</th><th>Change</th></tr>${rows}
       <tr class="tot"><td>Score</td><td>1.00×</td><td>${t.ratio.toFixed(2)}× ± ${t.se.toFixed(2)}</td><td class="${t.ratio >= 1 ? 'up' : 'down'}">${pct(t.ratio)}</td></tr></table>
-      <p class="hint">Test after generation ${t.gen}${t.gen !== gen ? ` (the last one up to ${gen})` : ''}: ${t.games} fresh games, 20 of each bot among the built-ins, averaged over the games. Place: the typical leaderboard place (lower = better; top places count most). Size: mass as a share of the leader’s.${t.revertedTo != null ? ` This test was clearly worse than the best one, so training went back to the bot of generation ${t.revertedTo}.` : ''}</p>`;
+      <p class="hint">Test after generation ${t.gen}${t.gen !== gen ? ` (the last one up to ${gen})` : ''}: ${t.games} fresh games, 20 of each bot among the built-ins.${t.revertedTo != null ? ` This test was clearly worse than the best one, so training went back to ${t.revertedTo ? `the bot of generation ${t.revertedTo}` : 'the starting bot'}.` : ''}</p>`;
   } else if (t) {
     table = `<p class="hint">Test after generation ${t.gen}: <b>${t.ratio.toFixed(2)}× ± ${t.se.toFixed(2)}</b> the starting bot over ${t.games} fresh games.</p>`;
   }
@@ -848,8 +881,10 @@ async function runTest(): Promise<string> {
 function maybeRevert(): void {
   const t = latest();
   if (!state || !t || t.gen === 0 || t.gen !== state.gen) return;
-  const best = tests.filter((o) => o.gen > 0 && o.gen < t.gen).reduce<Test | null>((b, o) => (!b || o.ratio > b.ratio ? o : b), null);
-  if (!best || best.ratio - t.ratio <= REVERT_Z * Math.hypot(best.se, t.se)) return;
+  // The baseline counts too (as exactly 1.0, the starting bot): a bad first
+  // stretch goes back to the start instead of being kept.
+  const best = tests.filter((o) => o.gen < t.gen).reduce<Test | null>((b, o) => (!b || level(o) > level(b) ? o : b), null);
+  if (!best || level(best) - t.ratio <= REVERT_Z * Math.hypot(best.gen === 0 ? 0 : best.se, t.se)) return;
   if (H.W.train_revert(best.gen) < 0) return;
   t.revertedTo = best.gen;
   refresh();
@@ -880,7 +915,9 @@ function renderPropose(): void {
   msg.innerHTML = !state ? `Before training, and every ${TEST_EVERY} generations, the bot plays ${TEST_GAMES} fresh games against the starting bot.`
     : testing ? `Testing against ${esc(vs)}…`
     : !test ? `Tested every ${TEST_EVERY} generations.`
-    : test.gen === 0 ? `Baseline: ${test.ratio.toFixed(2)}× ± ${test.se.toFixed(2)}, the starting bot against itself (pure luck). Next test after generation ${TEST_EVERY}.`
+    : test.gen === 0 ? (latest()?.revertedTo === 0
+      ? `The test after generation ${latest()!.gen} was clearly worse than the starting bot (${latest()!.ratio.toFixed(2)}×), so training went back to the start and tries again from there.`
+      : `Baseline: ${test.ratio.toFixed(2)}× ± ${test.se.toFixed(2)}, the starting bot against itself (pure luck). Next test after generation ${TEST_EVERY}.`)
     : `<b class="${good ? 'up' : ''}">${test.ratio.toFixed(2)}× ± ${test.se.toFixed(2)}</b> vs ${esc(vs)} (generation ${test.gen}, ${test.games} fresh games)${good ? ' · clearly better' : ' · could still be luck'}${latest()?.revertedTo != null ? `<br>The test after generation ${latest()!.gen} was clearly worse (${latest()!.ratio.toFixed(2)}×), so training went back to this bot.` : ''}${why && state.history.length ? `<br>${esc(why)}` : ''}`;
 }
 

@@ -63,6 +63,7 @@ export interface AgariumExports {
   train_state(): number;
   train_champion(): number;
   train_start(): number;
+  player_at_rank(rank: number): number;
   train_revert(g: number): number;
   /** Run as text (to resume later); 0 = none. */
   train_save(): number;

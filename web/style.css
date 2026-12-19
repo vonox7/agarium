@@ -227,8 +227,27 @@ button.big { font-size: 17px; --py: 12px; padding-inline: 22px; border-radius: 1
 .card.start footer a { color: var(--accent); text-decoration: none; }
 
 /* training lab */
-.card.lab { width: min(1180px, 96vw); min-height: min(820px, 92vh); }
-.card.lab .sub { max-width: 760px; }
+.card.lab { position: fixed; inset: 0; width: auto; min-width: 0; max-width: none; max-height: none; border: none; border-radius: 0; padding: 10px 22px 12px; display: flex; flex-direction: column; overflow: hidden; }
+.labhead { display: flex; align-items: center; gap: 20px; padding-right: 48px; }
+.labhead h2 { margin: 0; font-size: 20px; white-space: nowrap; }
+.card.lab .labhead .sub { margin: 0; font-size: 12px; max-width: 640px; line-height: 1.35; }
+.card.lab .close { top: 10px; }
+.card.lab > .labgrid { flex: 1; min-height: 0; }
+.labgrid > aside, .labgrid > main { min-height: 0; overflow: auto; }
+.labgrid > aside { padding-right: 6px; }
+.labtrain { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 24px; }
+.labtrain .col { display: flex; flex-direction: column; min-height: 0; }
+.labtrain .col2 { overflow: auto; }
+#labChartBox { position: relative; flex: 1; min-height: 220px; }
+#labChartBox canvas { position: absolute; inset: 0; }
+.keyhint { float: right; text-transform: none; letter-spacing: 0; font-weight: 400; }
+.keyhint kbd { font: inherit; font-size: 11px; padding: 0 4px; border: 1px solid var(--line); border-radius: 4px; }
+.genehead { margin-top: 4px !important; }
+@media (max-width: 1300px), (max-height: 680px) {
+  .labtrain { grid-template-columns: minmax(0, 1fr); }
+  #labChartBox { flex: none; height: 300px; }
+  .genehead { margin-top: 18px !important; }
+}
 .labgrid { display: grid; grid-template-columns: 290px 1fr; gap: 28px; margin-top: 12px; }
 .lab h3 { margin: 18px 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--dim); font-weight: 600; }
 .lab aside h3:first-child, .lab main h3:first-child { margin-top: 4px; }
@@ -241,7 +260,7 @@ button.big { font-size: 17px; --py: 12px; padding-inline: 22px; border-radius: 1
 .weights b { font-weight: 500; color: var(--accent2); font-variant-numeric: tabular-nums; font-size: 12px; }
 .lab input[type=range] { width: 100%; accent-color: #6ee7ff; }
 .workers { display: grid; grid-template-columns: 1fr 64px; gap: 8px; align-items: center; font-size: 12px; color: var(--dim); }
-.labbtns { display: flex; gap: 8px; margin-top: 20px; }
+.labbtns { display: flex; gap: 8px; margin-top: 14px; }
 .labbtns #labStart { flex: 1; }
 button:disabled { opacity: .55; cursor: default; }
 #labStatus { min-height: 34px; line-height: 1.45; }
@@ -260,10 +279,16 @@ button:disabled { opacity: .55; cursor: default; }
 .labparts tr.tot td { font-weight: 600; color: var(--accent2); border-bottom: none; }
 .labgames { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
 .labgames button { --py: 4px; padding-inline: 9px; font-size: 12px; }
-@media (max-width: 860px) { .labgrid { grid-template-columns: 1fr; } }
+@media (max-width: 860px) {
+  .labgrid { grid-template-columns: 1fr; }
+  .card.lab { overflow: auto; }
+  .card.lab > .labgrid { flex: none; }
+  .labgrid > aside, .labgrid > main { overflow: visible; }
+  .labhead { flex-wrap: wrap; gap: 8px 16px; }
+}
 @media (max-width: 640px) { .paths { grid-template-columns: 1fr; } }
 
-.lab .tabs { margin: 4px 0 8px; }
+.lab .tabs { margin: 0; }
 .lab .tabs button { --py: 7px; padding-inline: 16px; font-size: 14px; }
 .lab .tabs i { font-style: normal; color: var(--dim); font-size: 12px; }
 .savebox { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }

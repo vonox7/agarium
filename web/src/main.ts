@@ -1,5 +1,5 @@
 import { Renderer } from './gl';
-import { initLab, openLab, openShared } from './lab';
+import { initLab, openLab, openShared, trainingRunning } from './lab';
 import { initLibrary, onStrategiesChange, strategies } from './library';
 import { Pool } from './pool';
 import { renderReport } from './report';
@@ -61,13 +61,13 @@ async function boot(): Promise<void> {
   initLibrary(W, pool);
   onStrategiesChange(renderMineChips);
   renderMineChips();
-  initLab({ W, pool, openReplay, play: (roster) => { $<HTMLInputElement>('#roster').value = roster; startGame(); }, status: (t) => { $('#labCard').textContent = t || 'Evolve a strategy with a genetic search, right here in the browser.'; } });
+  initLab({ W, pool, openReplay, play: (roster) => { $<HTMLInputElement>('#roster').value = roster; startGame(); }, status: (t) => { $('#labCard').textContent = t || 'Evolve a strategy with a genetic search, right here in the browser.'; if (W) applyPause(); } });
   startDemo();
   showMenu();
   // A shared strategy link (on load, or pasted into an open tab): offer to add it.
   const shared = () => {
     if (!location.hash.startsWith('#s=')) return;
-    if (openShared(location.hash)) $('#menu').classList.add('hidden');
+    if (openShared(location.hash)) { $('#menu').classList.add('hidden'); applyPause(); }
     history.replaceState(null, '', location.pathname + location.search);
   };
   shared();
@@ -270,9 +270,12 @@ function anyModalOpen(): boolean {
   return [...document.querySelectorAll('.modal')].some((m) => !m.classList.contains('hidden'));
 }
 
-/** The sim runs unless the user paused, or (while playing) a dialog covers the game. */
+/** The sim runs unless the user paused, (while playing) a dialog covers the
+ *  game, the training lab is open, or a training runs behind the start screen's
+ *  background match (it would only take CPU from the training). */
 function applyPause(): void {
-  W.set_paused(paused || (mode === 'play' && anyModalOpen()) ? 1 : 0);
+  const labOpen = !$('#lab').classList.contains('hidden');
+  W.set_paused(paused || (mode === 'play' && anyModalOpen()) || labOpen || (mode !== 'play' && trainingRunning()) ? 1 : 0);
   $('#btnPlay').textContent = paused ? '▶' : '⏸';
   $('#btnPause').textContent = paused ? '▶' : '⏸';
   $('#paused').classList.toggle('hidden', !(paused && mode === 'play'));
@@ -396,7 +399,7 @@ function bindUi(): void {
   $('#btnHelp').onclick = () => $('#legend').classList.toggle('hidden');
   $('#btnCloseLegend').onclick = () => $('#legend').classList.add('hidden');
   $('#btnSample').onclick = () => void openSample();
-  $('#btnLab').onclick = () => { $('#menu').classList.add('hidden'); openLab(); };
+  $('#btnLab').onclick = () => { $('#menu').classList.add('hidden'); openLab(); applyPause(); };
   $('#btnCloseLab').onclick = closeModals;
   $('#btnResume').onclick = closeModals;
   $('#btnMenu').onclick = () => showMenu();
@@ -492,6 +495,14 @@ function bindUi(): void {
       if (e.code === 'Space') { setPaused(!paused); e.preventDefault(); }
       if (e.code === 'ArrowRight') W.seek(hud.tick + step);
       if (e.code === 'ArrowLeft') W.seek(Math.max(0, hud.tick - step));
+    }
+    // ↑ / ↓: follow the next bigger / smaller player on the leaderboard.
+    if ((canWatch() || (mode === 'play' && botsOnly())) && hud && (e.code === 'ArrowUp' || e.code === 'ArrowDown')) {
+      const cur = hud.lb.find(([i]) => i === hud!.follow)?.[2] ?? 0;
+      const rank = cur ? Math.max(1, Math.min(hud.alive, cur + (e.code === 'ArrowDown' ? 1 : -1))) : 1;
+      const id = W.player_at_rank(rank);
+      if (id >= 0) followPlayer(id);
+      e.preventDefault();
     }
     if (canWatch()) {
       if (e.code === 'KeyL') setCam('leader');

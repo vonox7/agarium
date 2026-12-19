@@ -68,7 +68,7 @@
     <h3>Controls</h3>
     <div class="keys play-only"><span><kbd>Mouse</kbd> move</span><span><kbd>Space</kbd> split</span><span><kbd>W</kbd> eject</span><span><kbd>P</kbd> pause</span></div>
     <div class="keys replay-only"><span><kbd>Space</kbd> pause</span><span><kbd>← →</kbd> ±5 s</span></div>
-    <div class="keys"><span><kbd>Click</kbd> follow</span><span><kbd>Drag</kbd> pan</span><span><kbd>Wheel</kbd> zoom</span><span><kbd>L</kbd> leader</span><span><kbd>M</kbd> whole map</span></div>
+    <div class="keys"><span><kbd>Click</kbd> follow</span><span><kbd>↑ ↓</kbd> next on the leaderboard</span><span><kbd>Drag</kbd> pan</span><span><kbd>Wheel</kbd> zoom</span><span><kbd>L</kbd> leader</span><span><kbd>M</kbd> whole map</span></div>
     <div class="keys"><span><kbd>R</kbd> report</span><span><kbd>I</kbd> intent arrows</span><span><kbd>H</kbd> this help</span><span><kbd>D</kbd> performance</span><span><kbd>Esc</kbd> menu</span></div>
   </div>
 </div>
@@ -131,9 +131,11 @@
 <div id="lab" class="modal hidden">
   <div class="card wide lab">
     <button id="btnCloseLab" class="close">✕</button>
-    <h2>Training lab</h2>
-    <p class="sub">Training in a browser tab: the bot plays real games with small changes tried in both directions, and keeps moving the way that wins more. Runs until you pause it; continue any time.</p>
-    <div id="labTabs" class="seg tabs"><button data-tab="train" class="on">Train</button><button data-tab="compare">Compare</button><button data-tab="mine">My strategies <i id="labMineN"></i></button></div>
+    <div class="labhead">
+      <h2>Training lab</h2>
+      <div id="labTabs" class="seg tabs"><button data-tab="train" class="on">Train</button><button data-tab="compare">Compare</button><button data-tab="mine">My strategies <i id="labMineN"></i></button></div>
+      <p class="sub">The bot plays real games with small changes tried in both directions, and keeps moving the way that wins more. Runs until you pause it; continue any time.</p>
+    </div>
     <section data-pane="train" class="labgrid">
       <aside>
         <h3>What to train</h3>
@@ -168,18 +170,22 @@
           <p><b>Luck</b>: the place part swings wildly between games (a few seconds at 1st count as much as minutes at 20th). For the direction, each part is ranked within each game instead, so one lucky game can't decide.</p>
           <p><b>Nets</b>: neural and radar have ~100 weights each and get 24 pairs. Radar scores each of the 8 directions with one small shared net (what is ahead, beside and behind) and blends the best ones, so every weight changes where it goes a little: training improved it by about 16% in 100 generations.</p>
           <p><b>Progress</b>: before training (the baseline) and every 5 generations, the current bot and the unchanged starting bot play 24 fresh games side by side. That thick line, with ±2 standard errors, is the real progress. The baseline is the starting bot against itself: its ± range is what luck alone looks like.</p>
-          <p><b>Going back</b>: a training step is never undone by itself, so a few unlucky steps can make the bot worse. When a test is clearly below the best one so far (more than 2 combined ± ranges), training goes back to that best bot and continues from there.</p>
+          <p><b>Going back</b>: a training step is never undone by itself, so a few unlucky steps can make the bot worse. When a test is clearly below the best one so far (more than 2 combined ± ranges), training goes back to that best bot and continues from there. The baseline counts as 1.0, so a bad start goes back to the starting bot.</p>
           <p><b>Why not the training games' scores?</b> Most bots in them are near-copies of the current bot, so the starting bot is judged in a crowd that changes with training. That score is noisy and runs low (0.8× while the test shows 1.3×), so the chart uses only the fresh-game tests.</p>
         </details>
       </aside>
-      <main>
-        <h3>The current bot, compared with the starting bot in fresh games</h3>
-        <canvas id="labChart"></canvas>
+      <main class="labtrain">
+       <div class="col">
+        <h3>The current bot, compared with the starting bot in fresh games <span class="keyhint"><kbd>←</kbd> <kbd>→</kbd> generations · <kbd>Shift</kbd> ±5</span></h3>
+        <div id="labChartBox"><canvas id="labChart"></canvas></div>
         <div class="legend"><span><i style="background:#ffd24f;height:3px"></i>test: 24 fresh games, ±2 standard errors (generation 0 = baseline)</span><span><i style="background:#5ee08a;border-radius:50%;width:9px;height:9px"></i>clearly better</span><span><i class="dotk"></i>each test game</span><span><i style="background:#ff8a8a;border-radius:50%;width:9px;height:9px"></i>clearly worse: went back to the best bot (dashed)</span><span><i class="dash"></i>starting bot = 1.0×</span></div>
         <div id="labGen"></div>
+       </div>
+       <div class="col col2">
         <div class="genehead"><h3>Inside the current bot</h3><div id="labNetMode" class="seg hidden"><button data-nm="change">Change since start</button><button data-nm="weights">Weights</button></div></div>
         <canvas id="labGenes"></canvas>
         <p id="labGenesHint" class="hint"></p>
+       </div>
       </main>
     </section>
     <section data-pane="compare" class="labgrid hidden">

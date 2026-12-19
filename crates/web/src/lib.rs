@@ -957,6 +957,17 @@ pub extern "C" fn set_paused(p: u32) {
 }
 
 /// Follow a player (camera tracks it); -1 for a free camera.
+/// The player at leaderboard place `rank` (1 = biggest, players alive), or -1.
+#[unsafe(no_mangle)]
+pub extern "C" fn player_at_rank(rank: u32) -> i32 {
+    with(|a| {
+        let Some(w) = a.world() else { return -1 };
+        let mut top: Vec<(usize, f32)> = w.players.iter().enumerate().filter(|p| p.1.alive).map(|(i, p)| (i, p.mass)).collect();
+        top.sort_by(|a, b| b.1.total_cmp(&a.1));
+        rank.checked_sub(1).and_then(|r| top.get(r as usize)).map_or(-1, |t| t.0 as i32)
+    })
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn follow(id: i32) {
     with(|a| {

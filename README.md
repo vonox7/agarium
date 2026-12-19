@@ -102,7 +102,12 @@ while the fresh test showed 1.37×).
 
 **Going back**: the evolution strategy never undoes a step, so a run of unlucky steps can make the bot worse.
 When a test is more than 2 combined standard errors below the best test so far, training goes back to that
-generation's bot (`Trainer::revert_to`, momentum dropped) and continues from there.
+generation's bot (`Trainer::revert_to`, momentum dropped) and continues from there. The baseline counts as 1.0,
+so a bad first stretch goes back to the starting bot.
+
+**Cliffs**: neural's split unit used to sit just below its threshold; +0.08 on one bias (2–3 steps) switched on
+"split whenever prey is near" and cost 15% (0.85× in fresh games), which is what the first generations kept
+doing. Its output bias now leaves a margin (play is identical: the default never splits either way).
 
 **Proposing a better built-in**: when the latest test is clearly better (≥ +3% and more than 2.5 standard
 errors above 1.0) for a run started from a built-in with the default weights, *Propose as the new built-in*
@@ -134,9 +139,11 @@ The start screen runs a live bot match in the background. From there:
 - **Play** (mouse, `Space` split, `W` eject, `P` pause). When you are eaten, play again (`Enter`) or watch the
   bots (`F`) and jump back in later.
 - **Watch a bot match**: a fresh 4-minute match, simulated in a worker in about 2 seconds. The camera follows the leader, one player, or the whole map; click any
-  cell or leaderboard row to follow it and see its decision making live (steering field, net activations, radar).
+  cell or leaderboard row to follow it and see its decision making live (steering field, net activations, radar);
+  `↑`/`↓` follow the next bigger / smaller player on the leaderboard.
   In the last minute, **Keep it going** continues the match live: every bot gets 10 lives and the last one left wins.
-- **Train a bot**: the training lab (see Training).
+- **Train a bot**: the training lab (see Training), full screen; the background match pauses while it is open
+  or training runs. `←`/`→` step through generations (`Shift`: ±5, one test apart), `Home`/`End`.
 - **Open a replay** (`.agarium`, or drop it on the page). Your own games can be saved and watched from the menu.
 
 The report (`R`) has KPIs, a strategy table, mass share over time, top players, who-ate-whom, the peak-mass

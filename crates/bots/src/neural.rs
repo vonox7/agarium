@@ -42,10 +42,12 @@ pub fn genes() -> Vec<Gene> {
 
 /// Hand-wired starting point so evolution starts from a working bot:
 /// h0/h1 sum the x/y steering senses (danger weighted most). h2 listens to
-/// "prey near" and drives split, but starts just below the firing point: the
-/// net is never told whether a split would land, so splitting blindly loses
-/// mass, and when to split is left for evolution to find (one small mutation
-/// away). The other units start silent for evolution to use.
+/// "prey near" and drives split, but starts well below the firing point: the
+/// net is never told whether a split would land, so splitting whenever prey
+/// is near loses ~15% (measured). It used to sit just below the threshold,
+/// and the first training steps tipped it over that cliff; now the split
+/// unit needs a clear push (+0.4 on its bias) before it fires. The other
+/// units start silent for training to use.
 pub fn default_genome() -> Vec<f32> {
     let mut g = vec![0.0f32; N_GENES];
     let w1 = |g: &mut Vec<f32>, h: usize, i: usize, v: f32| g[h * NI + i] = v;
@@ -58,12 +60,12 @@ pub fn default_genome() -> Vec<f32> {
     }
     w1(&mut g, 2, 11, 4.0);
     let b1 = NH * NI;
-    g[b1 + 2] = -3.85; // at most tanh(0.15) -> split 3 * 0.15 - 0.5 < 0: off, barely
+    g[b1 + 2] = -3.85; // h2 at most tanh(0.15) = 0.15 -> split 3 * 0.15 - 1.5 < 0: off, with margin
     let w2 = b1 + NH;
     g[w2] = 2.0; // move x <- h0
     g[w2 + NH + 1] = 2.0; // move y <- h1
     g[w2 + 2 * NH + 2] = 3.0; // split <- h2
-    g[w2 + NO * NH + 2] = -0.5;
+    g[w2 + NO * NH + 2] = -1.5;
     g
 }
 
