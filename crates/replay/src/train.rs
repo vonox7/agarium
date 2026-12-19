@@ -97,6 +97,8 @@ pub struct Settings {
     pub opponents: String,
     pub mutation: f32,
     pub weights: [f64; 3],
+    /// The text this was parsed from (saved with the run).
+    pub text: String,
 }
 
 impl Settings {
@@ -123,6 +125,7 @@ impl Settings {
             opponents: kv.get("opponents").cloned().unwrap_or_else(|| "hunter:30,farmer:30,coward:20,neural:10,random:10".into()),
             mutation: get(&kv, "mutation", (6.0 / n_genes as f32).min(0.3))?,
             weights: [w("w_alive")?, w("w_place")?, w("w_size")?],
+            text: text.to_string(),
             base,
         })
     }
@@ -285,8 +288,9 @@ pub struct Trainer {
     rng: Rng,
     results: Vec<Option<Vec<Score>>>,
     pub history: Vec<GenStats>,
-    /// Population of every generation (for replaying its games later).
-    pops: Vec<Vec<Vec<f32>>>,
+    /// Population of every generation, for replaying its games later
+    /// (after a resume, only the last few are kept).
+    pops: Vec<Option<Vec<Vec<f32>>>>,
 }
 
 impl Trainer {
@@ -316,7 +320,7 @@ impl Trainer {
 
     /// Game `game` of generation `gen` (the current one, or an earlier one).
     pub fn job(&self, g: u32, game: usize) -> Option<Job> {
-        let pop = if g == self.generation { &self.pop } else { self.pops.get(g as usize)? };
+        let pop = if g == self.generation { &self.pop } else { self.pops.get(g as usize)?.as_ref()? };
         let mut cands = pop.clone();
         cands.push(self.s.base.genome.clone());
         Some(Job {
@@ -407,9 +411,140 @@ impl Trainer {
             next.push(mutate(&child, &self.genes, &mut self.rng, self.s.mutation, 0.06));
             next_hist.push((0.0, 0));
         }
-        self.pops.push(std::mem::replace(&mut self.pop, next));
+        self.pops.push(Some(std::mem::replace(&mut self.pop, next)));
         self.hist = next_hist;
         self.generation += 1;
+    }
+
+    /// Everything needed to continue this run later (at a generation
+    /// boundary; games of the current generation in flight are not saved).
+    /// Keeps the populations of the last `keep_pops` generations.
+    pub fn save(&self, keep_pops: usize) -> String {
+        let fl = |v: &[f32]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(" ");
+        let sc = |s: &Score| s.rel.iter().chain(&s.raw).map(|x| x.to_string()).collect::<Vec<_>>().join(" ");
+        let mut o = String::from("agarium-training 1\n");
+        let _ = writeln!(o, "settings {}", self.s.text.replace('\n', "\u{1f}"));
+        let _ = writeln!(o, "base {} {} {}", self.s.base.kind, self.s.base.label, fl(&self.s.base.genome));
+        let _ = writeln!(o, "gen {}\nrng {}\nmutation {}", self.generation, self.rng.state(), self.s.mutation);
+        for (g, (sum, n)) in self.pop.iter().zip(&self.hist) {
+            let _ = writeln!(o, "member {sum} {n} {}", fl(g));
+        }
+        let _ = writeln!(o, "champ {} {} {}", self.champion.1, self.champion.2, fl(&self.champion.0));
+        for h in &self.history {
+            let _ = writeln!(
+                o,
+                "h {} {} {} {} | {} {} {} {} {} {} | {} | {} | {}",
+                sc(&h.best),
+                sc(&h.mean),
+                sc(&h.worst),
+                sc(&h.start),
+                h.best_total,
+                h.mean_total,
+                h.worst_total,
+                h.start_total,
+                h.champ_total,
+                h.champ_evals,
+                fl(&h.champ),
+                fl(&h.pop_mean),
+                h.totals.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(" ")
+            );
+        }
+        let first = self.pops.len().saturating_sub(keep_pops);
+        for (g, p) in self.pops.iter().enumerate().skip(first) {
+            for m in p.iter().flatten() {
+                let _ = writeln!(o, "pop {g} {}", fl(m));
+            }
+        }
+        o
+    }
+
+    pub fn load(text: &str) -> Result<Trainer, String> {
+        let mut lines = text.lines();
+        if lines.next() != Some("agarium-training 1") {
+            return Err("not a saved training run".into());
+        }
+        let nums = |v: &str| -> Result<Vec<f64>, String> { v.split_whitespace().map(|x| x.parse::<f64>().map_err(|_| format!("bad number '{x}'"))).collect() };
+        let f32s = |v: &str| -> Result<Vec<f32>, String> { Ok(nums(v)?.into_iter().map(|x| x as f32).collect()) };
+        let score = |v: &[f64]| Score { rel: [v[0], v[1], v[2]], raw: [v[3], v[4], v[5]] };
+        let mut t: Option<Trainer> = None;
+        let (mut pop, mut hist) = (Vec::new(), Vec::new());
+        for line in lines {
+            let (key, rest) = line.split_once(' ').unwrap_or((line, ""));
+            if key == "settings" {
+                let mut st = Settings::parse(&rest.replace('\u{1f}', "\n")).or_else(|_| {
+                    // The starting strategy may be gone; the saved "base" line replaces it.
+                    let txt: Vec<&str> = rest.split('\u{1f}').filter(|l| !l.trim_start().starts_with("from")).collect();
+                    Settings::parse(&txt.join("\n"))
+                })?;
+                st.text = rest.replace('\u{1f}', "\n");
+                t = Some(Trainer::new(st)?);
+                continue;
+            }
+            let tr = t.as_mut().ok_or("settings missing")?;
+            match key {
+                "base" => {
+                    let mut p = rest.splitn(3, ' ');
+                    let (kind, label, g) = (p.next().unwrap_or(""), p.next().unwrap_or(""), p.next().unwrap_or(""));
+                    tr.genes = bots::genes(kind).ok_or("unknown kind")?;
+                    tr.s.base = Spec { kind: kind.into(), label: label.into(), genome: f32s(g)? };
+                }
+                "gen" => tr.generation = rest.trim().parse().map_err(|_| "bad gen")?,
+                "rng" => tr.rng = Rng::from_state(rest.trim().parse().map_err(|_| "bad rng")?),
+                "mutation" => tr.s.mutation = rest.trim().parse().map_err(|_| "bad mutation")?,
+                "member" => {
+                    let v = nums(rest)?;
+                    hist.push((v[0], v[1] as u32));
+                    pop.push(v[2..].iter().map(|&x| x as f32).collect());
+                }
+                "champ" => {
+                    let v = nums(rest)?;
+                    tr.champion = (v[2..].iter().map(|&x| x as f32).collect(), v[0], v[1] as u32);
+                }
+                "h" => {
+                    let parts: Vec<&str> = rest.split(" | ").collect();
+                    if parts.len() != 5 {
+                        return Err("bad history line".into());
+                    }
+                    let a = nums(parts[0])?;
+                    let b = nums(parts[1])?;
+                    if a.len() != 24 || b.len() != 6 {
+                        return Err("bad history line".into());
+                    }
+                    tr.history.push(GenStats {
+                        best: score(&a[0..6]),
+                        mean: score(&a[6..12]),
+                        worst: score(&a[12..18]),
+                        start: score(&a[18..24]),
+                        best_total: b[0],
+                        mean_total: b[1],
+                        worst_total: b[2],
+                        start_total: b[3],
+                        champ_total: b[4],
+                        champ_evals: b[5] as u32,
+                        champ: f32s(parts[2])?,
+                        pop_mean: f32s(parts[3])?,
+                        totals: nums(parts[4])?,
+                    });
+                }
+                "pop" => {
+                    let (g, v) = rest.split_once(' ').ok_or("bad pop line")?;
+                    let g: usize = g.parse().map_err(|_| "bad pop line")?;
+                    if tr.pops.len() <= g {
+                        tr.pops.resize(g + 1, None);
+                    }
+                    tr.pops[g].get_or_insert_with(Vec::new).push(f32s(v)?);
+                }
+                _ => {}
+            }
+        }
+        let mut tr = t.ok_or("settings missing")?;
+        if pop.len() != tr.s.pop {
+            return Err("saved run is incomplete".into());
+        }
+        tr.pop = pop;
+        tr.hist = hist;
+        tr.pops.resize(tr.generation as usize, None);
+        Ok(tr)
     }
 
     pub fn champion_spec(&self) -> Spec {
@@ -503,4 +638,86 @@ pub fn record_match(seed: u64, minutes: f64, bots_n: u32) -> Vec<u8> {
         m.step();
     }
     m.replay_bytes()
+}
+
+/// A comparison game: a mixed roster, scored per strategy (label) against the
+/// average of all players.
+pub struct Compare {
+    pub seed: u64,
+    pub ticks: u32,
+    pub roster: String,
+}
+
+impl Compare {
+    pub fn to_text(&self) -> String {
+        format!("seed={}\nticks={}\nroster={}\n", self.seed, self.ticks, self.roster)
+    }
+    pub fn parse(text: &str) -> Result<Compare, String> {
+        let mut c = Compare { seed: 0, ticks: 0, roster: String::new() };
+        for line in text.lines() {
+            match line.split_once('=') {
+                Some(("seed", v)) => c.seed = v.parse().map_err(|_| "bad seed")?,
+                Some(("ticks", v)) => c.ticks = v.parse().map_err(|_| "bad ticks")?,
+                Some(("roster", v)) => c.roster = v.to_string(),
+                _ => {}
+            }
+        }
+        Ok(c)
+    }
+
+    fn start(&self) -> Result<Match, String> {
+        let roster = bots::parse_roster(&self.roster)?;
+        Ok(Match::with_bots(Config::default(), self.seed, &roster, None, 3))
+    }
+
+    /// Per strategy, in roster order: (label, number of bots, score).
+    pub fn run(&self) -> Result<Vec<(String, u32, Score)>, String> {
+        let mut m = self.start()?;
+        let mut sc = Scorer::new(m.world.players.len(), m.world.cfg.tick_rate);
+        for _ in 0..self.ticks {
+            m.step();
+            sc.observe(&m.world);
+        }
+        let n = m.info.len();
+        let mut avg = [0.0f64; 3];
+        for i in 0..n {
+            let r = sc.raw(i);
+            for k in 0..3 {
+                avg[k] += r[k] / n as f64;
+            }
+        }
+        let mut out: Vec<(String, u32, Score)> = Vec::new();
+        for (i, p) in m.info.iter().enumerate() {
+            let raw = sc.raw(i);
+            let one = Score { raw, rel: [0, 1, 2].map(|k| raw[k] / avg[k].max(1e-9)) };
+            match out.iter_mut().find(|e| e.0 == p.strategy) {
+                Some(e) => {
+                    e.1 += 1;
+                    e.2.add(&one, 1.0);
+                }
+                None => out.push((p.strategy.clone(), 1, one)),
+            }
+        }
+        for e in &mut out {
+            let k = e.1 as f64;
+            e.2 = Score { rel: e.2.rel.map(|v| v / k), raw: e.2.raw.map(|v| v / k) };
+        }
+        Ok(out)
+    }
+
+    pub fn record(&self) -> Result<Vec<u8>, String> {
+        let mut m = self.start()?;
+        for _ in 0..self.ticks {
+            m.step();
+        }
+        Ok(m.replay_bytes())
+    }
+}
+
+pub fn compare_to_text(r: &[(String, u32, Score)]) -> String {
+    let mut o = String::new();
+    for (l, n, s) in r {
+        let _ = writeln!(o, "{l}\t{n}\t{}", scores_to_text(std::slice::from_ref(s)).trim());
+    }
+    o
 }

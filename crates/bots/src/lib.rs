@@ -22,6 +22,28 @@ pub use radar::RadarBot;
 pub use random::RandomBot;
 
 use sim::Agent;
+use std::cell::RefCell;
+
+thread_local! {
+    /// The user's own strategies (trained or imported), usable by name like presets.
+    static CUSTOM: RefCell<Vec<Spec>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Replace the user's strategies. Names must not clash with presets.
+pub fn set_custom(specs: Vec<Spec>) {
+    CUSTOM.with(|c| *c.borrow_mut() = specs);
+}
+
+/// Is `name` usable as a new strategy name? Lowercase letters, digits, `-` and `_`.
+pub fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 24
+        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+        && !PRESETS.contains(&name)
+        && !KINDS.contains(&name)
+        && name != "glutton"
+        && name != "start"
+}
 
 pub const KINDS: &[&str] = &["field", "neural", "radar", "random"];
 /// Presets usable by name in rosters.
@@ -58,7 +80,7 @@ pub fn preset(name: &str) -> Option<Spec> {
         "neural" => Spec { kind: "neural".into(), label: "neural".into(), genome: neural::default_genome() },
         "radar" => Spec { kind: "radar".into(), label: "radar".into(), genome: radar::default_genome() },
         "random" => Spec { kind: name.into(), label: name.into(), genome: defaults(name) },
-        _ => return None,
+        _ => return CUSTOM.with(|c| c.borrow().iter().find(|s| s.label == name).cloned()),
     })
 }
 
@@ -82,7 +104,7 @@ pub fn upgrade_genome(kind: &str, g: Vec<f32>) -> Vec<f32> {
     // ever added (the newest is "eject"), so try the current count first.
     let shape = (no.saturating_sub(1)..=no).rev().find_map(|old_no| {
         let rest = nh + old_no * nh + old_no;
-        (g.len() >= rest && (g.len() - rest) % nh == 0 && (g.len() - rest) / nh <= ni).then(|| ((g.len() - rest) / nh, old_no))
+        (g.len() >= rest && (g.len() - rest).is_multiple_of(nh) && (g.len() - rest) / nh <= ni).then(|| ((g.len() - rest) / nh, old_no))
     });
     let Some((old_ni, old_no)) = shape else { return g };
     let mut out = Vec::with_capacity(full);

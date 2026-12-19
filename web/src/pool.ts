@@ -6,13 +6,15 @@ type Pending = { msg: WorkerJob; resolve: (r: WorkerResult & { ok: true }) => vo
 type Slot = { w: Worker; busy: Pending | null };
 
 /** Distributive Omit, so each job variant keeps its own fields. */
-type JobIn = WorkerJob extends infer J ? (J extends WorkerJob ? Omit<J, 'id'> : never) : never;
+type JobIn = WorkerJob extends infer J ? (J extends WorkerJob ? Omit<J, 'id' | 'strategies'> : never) : never;
 
 export class Pool {
   private slots: Slot[] = [];
   private queue: Pending[] = [];
   private nextId = 1;
   size: number;
+  /** The user's strategies (genome texts), sent along with every job. */
+  strategies = '';
 
   static cores(): number {
     return Math.max(1, navigator.hardwareConcurrency || 4);
@@ -39,7 +41,7 @@ export class Pool {
 
   run(job: JobIn): Promise<WorkerResult & { ok: true }> {
     return new Promise((resolve, reject) => {
-      this.queue.push({ msg: { ...job, id: this.nextId++ } as WorkerJob, resolve, reject });
+      this.queue.push({ msg: { ...job, id: this.nextId++, strategies: this.strategies } as WorkerJob, resolve, reject });
       this.pump();
     });
   }

@@ -162,3 +162,47 @@ fn training_runs_generations_deterministically() {
     let data = replay::ReplayData::decode(&bytes).unwrap();
     assert!(data.players.iter().any(|p| p.strategy == "start"));
 }
+
+#[test]
+fn training_resumes_exactly_after_save() {
+    use replay::train::{Settings, Trainer};
+    let settings = "from = coward\npop = 5\ngames = 2\ncopies = 1\nminutes = 0.3\nopponents = farmer:6,random:3\nseed = 9\ngens = 3";
+    let step = |t: &mut Trainer| {
+        let g = t.generation;
+        for k in 0..2 {
+            let s = t.job(g, k).unwrap().run().unwrap();
+            t.submit(k, s).unwrap();
+        }
+    };
+    let mut a = Trainer::new(Settings::parse(settings).unwrap()).unwrap();
+    for _ in 0..3 {
+        step(&mut a);
+    }
+    let mut b = Trainer::new(Settings::parse(settings).unwrap()).unwrap();
+    step(&mut b);
+    let saved = b.save(1);
+    let mut c = Trainer::load(&saved).unwrap();
+    assert_eq!(c.save(1), saved, "save -> load -> save round-trips");
+    step(&mut c);
+    step(&mut c);
+    assert_eq!(a.json(), c.json(), "a resumed run continues exactly like an uninterrupted one");
+}
+
+#[test]
+fn compare_scores_each_strategy_and_custom_names_work() {
+    use replay::train::Compare;
+    let mut mine = bots::preset("hunter").unwrap();
+    mine.label = "my-hunter".into();
+    mine.genome[1] = 5.0;
+    assert!(bots::valid_name("my-hunter") && !bots::valid_name("hunter") && !bots::valid_name("Bad Name"));
+    bots::set_custom(vec![mine]);
+    let c = Compare { seed: 4, ticks: 500, roster: "farmer:8, my-hunter:8, random:4".into() };
+    let r = Compare::parse(&c.to_text()).unwrap().run().unwrap();
+    let names: Vec<&str> = r.iter().map(|e| e.0.as_str()).collect();
+    assert_eq!(names, ["farmer", "my-hunter", "random"]);
+    assert_eq!(r[1].1, 8);
+    // Relative scores average to 1 over all players.
+    let mean_alive: f64 = r.iter().map(|e| e.2.rel[0] * e.1 as f64).sum::<f64>() / 20.0;
+    assert!((mean_alive - 1.0).abs() < 1e-9);
+    bots::set_custom(Vec::new());
+}

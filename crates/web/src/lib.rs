@@ -1147,3 +1147,105 @@ pub extern "C" fn train_champion() -> usize {
     let j = TRAINER.with(|t| t.borrow().as_ref().map_or(String::new(), |t| t.champion_spec().to_text()));
     with(|a| a.put(j))
 }
+
+// ---- the user's strategies, comparisons, saved runs ---------------------
+
+/// Sets the user's strategies: genome texts in `in_buf`, separated by a line
+/// `%%`. Returns how many, or -(error length).
+#[unsafe(no_mangle)]
+pub extern "C" fn set_strategies() -> i32 {
+    with(|a| {
+        let text = input_text(a);
+        let specs: Result<Vec<bots::Spec>, String> =
+            text.split("\n%%\n").filter(|t| !t.trim().is_empty()).map(bots::Spec::from_text).collect();
+        match specs {
+            Ok(s) => {
+                let n = s.len() as i32;
+                bots::set_custom(s);
+                n
+            }
+            Err(e) => -(a.put(e) as i32),
+        }
+    })
+}
+
+/// Checks a genome text in `in_buf`; out: {"kind","label","genome":[..]} or the error.
+#[unsafe(no_mangle)]
+pub extern "C" fn parse_genome() -> i32 {
+    with(|a| {
+        let text = input_text(a);
+        match bots::Spec::from_text(&text) {
+            Ok(s) => {
+                let g = s.genome.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(",");
+                let j = format!("{{\"kind\":{},\"label\":{},\"valid\":{},\"genome\":[{g}]}}", json_string(&s.kind), json_string(&s.label), bots::valid_name(&s.label));
+                a.put(j) as i32
+            }
+            Err(e) => -(a.put(e) as i32),
+        }
+    })
+}
+
+/// Genome text of a preset or user strategy named in `in_buf`; 0 if unknown.
+#[unsafe(no_mangle)]
+pub extern "C" fn strategy_text() -> usize {
+    with(|a| {
+        let name = input_text(a);
+        bots::preset(name.trim()).map_or(0, |s| a.put(s.to_text()))
+    })
+}
+
+/// Worker: plays the comparison game in `in_buf`; per-strategy scores in out.
+#[unsafe(no_mangle)]
+pub extern "C" fn compare_run() -> i32 {
+    with(|a| {
+        let text = input_text(a);
+        match train::Compare::parse(&text).and_then(|c| c.run()) {
+            Ok(r) => a.put(train::compare_to_text(&r)) as i32,
+            Err(e) => -(a.put(e) as i32),
+        }
+    })
+}
+
+/// Worker: records the comparison game in `in_buf`; replay bytes in out.
+#[unsafe(no_mangle)]
+pub extern "C" fn compare_record() -> i32 {
+    with(|a| {
+        let text = input_text(a);
+        match train::Compare::parse(&text).and_then(|c| c.record()) {
+            Ok(b) => {
+                a.out = b;
+                a.out.len() as i32
+            }
+            Err(e) => -(a.put(e) as i32),
+        }
+    })
+}
+
+/// Page: the training run as text (to store and resume), keeping the
+/// populations of the last `keep_pops` generations. 0 if none.
+#[unsafe(no_mangle)]
+pub extern "C" fn train_save(keep_pops: u32) -> usize {
+    let t = TRAINER.with(|t| t.borrow().as_ref().map(|t| t.save(keep_pops as usize)));
+    with(|a| t.map_or(0, |t| a.put(t)))
+}
+
+/// Page: continue a run saved with `train_save` (text in `in_buf`). 1, or -(error length).
+#[unsafe(no_mangle)]
+pub extern "C" fn train_load() -> i32 {
+    with(|a| {
+        let text = input_text(a);
+        match train::Trainer::load(&text) {
+            Ok(t) => {
+                TRAINER.with(|tr| *tr.borrow_mut() = Some(t));
+                1
+            }
+            Err(e) => -(a.put(e) as i32),
+        }
+    })
+}
+
+/// Page: forget the training run.
+#[unsafe(no_mangle)]
+pub extern "C" fn train_clear() {
+    TRAINER.with(|t| *t.borrow_mut() = None);
+}

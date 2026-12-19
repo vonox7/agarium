@@ -36,4 +36,9 @@ impl Rng {
     pub fn state(&self) -> u64 {
         self.0
     }
+
+    /// Continue from a saved `state()`.
+    pub fn from_state(s: u64) -> Self {
+        Rng(s)
+    }
 }

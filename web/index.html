@@ -107,6 +107,7 @@
           <span class="chipgroup"><b data-algo="field">field</b><button data-p="hunter">hunter</button><button data-p="farmer">farmer</button><button data-p="coward">coward</button></span>
           <span class="chipgroup"><b data-algo="neural">nets</b><button data-p="neural">neural</button><button data-p="radar">radar</button></span>
           <span class="chipgroup"><b data-algo="baseline">baseline</b><button data-p="random">random</button></span>
+          <span class="chipgroup hidden" id="presetsMine"><b data-tip="**My strategies**&#10;Bots you trained or imported in the Training lab.">mine</b><span></span></span>
         </div>
       </div>
       <div class="row">
@@ -132,7 +133,8 @@
     <button id="btnCloseLab" class="close">✕</button>
     <h2>Training lab</h2>
     <p class="sub">Evolution in a browser tab: a population of slightly different bots plays real games, the best ones get copied with small random changes, again and again.</p>
-    <div class="labgrid">
+    <div id="labTabs" class="seg tabs"><button data-tab="train" class="on">Train</button><button data-tab="compare">Compare</button><button data-tab="mine">My strategies <i id="labMineN"></i></button></div>
+    <section data-pane="train" class="labgrid">
       <aside>
         <h3>What to train</h3>
         <div id="labFrom" class="seg wrap" data-tip="**Starting bot**&#10;Training starts from this strategy's settings and changes them.&#10;Field bots have 14 settings; the nets have 112 and 332 weights."></div>
@@ -148,7 +150,11 @@
           <button id="labReset" data-tip="**Reset**&#10;Throw this run away and pick new settings.">Reset</button>
         </div>
         <p id="labStatus" class="hint"></p>
-        <button id="labDownload" data-tip="**Download the champion**&#10;Its settings as a .genome text file.">Download champion</button>
+        <div id="labSave" class="savebox">
+          <label>Save the champion as <input type="text" id="labName" spellcheck="false" autocomplete="off" maxlength="24"></label>
+          <div class="labbtns"><button id="labSaveBtn" class="primary" data-tip="**Save as one of my strategies**&#10;Then play against it, compare it, share it, or keep training it.">Save</button><button id="labDownload" data-tip="**Download the champion**&#10;Its settings as a .genome text file.">Download</button></div>
+          <p id="labSaveMsg" class="hint"></p>
+        </div>
         <details class="how">
           <summary>How does training work?</summary>
           <p><b>A generation</b>: every candidate plays several games at once (each in its own worker), as a few copies among fixed opponents. The unchanged starting bot plays along as a yardstick.</p>
@@ -166,7 +172,32 @@
         <canvas id="labGenes"></canvas>
         <p id="labGenesHint" class="hint"></p>
       </main>
-    </div>
+    </section>
+    <section data-pane="compare" class="labgrid hidden">
+      <aside>
+        <h3>Strategies</h3>
+        <div id="cmpPick" class="chips cmppick"></div>
+        <h3>Games</h3>
+        <div id="cmpGames" class="seg" data-tip="**Games**&#10;More games = a fairer verdict: one game is partly luck."><button data-g="4">4</button><button data-g="8">8</button><button data-g="16">16</button><button data-g="32">32</button></div>
+        <h3>Game length</h3>
+        <div id="cmpLen" class="seg"><button data-m="1">1 min</button><button data-m="2">2 min</button><button data-m="4">4 min</button></div>
+        <div class="labbtns"><button id="cmpRun" class="primary">Run comparison</button></div>
+        <p id="cmpHint" class="hint"></p>
+        <p class="hint">Scores use the weights from the Train tab.</p>
+      </aside>
+      <main>
+        <h3>Results</h3>
+        <div id="cmpResults"></div>
+      </main>
+    </section>
+    <section data-pane="mine" class="hidden">
+      <div id="labShared"></div>
+      <div class="minehead">
+        <p class="hint">Bots you trained or imported. They are saved in this browser and can be used in custom games, in Compare, or as the start of a new training run.</p>
+        <label class="button">Import .genome<input type="file" id="labImport" accept=".genome,.txt" hidden></label>
+      </div>
+      <div id="labMine"></div>
+    </section>
   </div>
 </div>
 

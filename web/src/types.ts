@@ -62,6 +62,32 @@ export interface AgariumExports {
   train_submit(game: number): number;
   train_state(): number;
   train_champion(): number;
+  /** Run as text, keeping the last `keepPops` generations' populations; 0 = none. */
+  train_save(keepPops: number): number;
+  /** Saved run text in in_buf. 1 = ok, negative = -(error length). */
+  train_load(): number;
+  train_clear(): void;
+  // ---- the user's strategies ----
+  /** Genome texts in in_buf, separated by a line `%%`. Count, or -(error length). */
+  set_strategies(): number;
+  /** Genome text in in_buf; JSON {kind, label, valid, genome} in out, or -(error length). */
+  parse_genome(): number;
+  /** Name in in_buf; genome text in out (0 = unknown). */
+  strategy_text(): number;
+  /** Worker: comparison game text in in_buf; per-strategy scores in out. */
+  compare_run(): number;
+  compare_record(): number;
+}
+
+/** A strategy the user trained or imported. `text` is its genome file. */
+export interface MyStrategy {
+  name: string;
+  kind: string;
+  text: string;
+  /** What it was trained from, and its champion score then. */
+  from?: string;
+  score?: number;
+  saved: number;
 }
 
 /** [alive, place, size] relative to the opponents' average, then the same raw. */

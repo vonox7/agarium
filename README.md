@@ -85,7 +85,18 @@ The **Training lab** (start screen → *Train a bot*) runs a genetic search:
   how the champion's genes drift, and any training game can be replayed in the viewer. The champion downloads as a
   `.genome` text file.
 
-Run sizes: Quick (~5 s on a 14-core laptop), Normal (~30 s), Long (minutes).
+Run sizes: Quick (~5 s on a 14-core laptop), Normal (~30 s), Long (minutes). The run is saved in the browser
+after every generation, so a reload continues where it stopped.
+
+The lab has three tabs:
+
+* **Train**: the above. Save the champion under a name of your own.
+* **Compare**: any strategies, built-in or yours, as equal groups of bots in the same games (4–32 games, all
+  workers), scored like training against the average player, with ± ranges so you can tell luck from skill.
+  Any game can be replayed.
+* **My strategies**: saved and imported bots (stored in the browser as genome texts). Play against one,
+  compare it, train it further, download it, or copy a share link (`#s=name~kind~genes`, the genes as
+  base64 float32) that adds it for whoever opens it. Your strategies also appear in the custom game roster.
 
 ### Adding a strategy
 

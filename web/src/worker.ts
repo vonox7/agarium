@@ -3,15 +3,17 @@
 // several games run at once on different cores.
 import type { AgariumExports } from './types';
 
-export type WorkerJob =
-  | { id: number; type: 'run'; job: string }
-  | { id: number; type: 'record'; job: string }
-  | { id: number; type: 'match'; seed: number; minutes: number; bots: number };
+export type WorkerJob = { id: number; strategies?: string } & (
+  | { type: 'run' | 'record' | 'compare' | 'compareRecord'; job: string }
+  | { type: 'match'; seed: number; minutes: number; bots: number }
+);
 export type WorkerResult = { id: number; ok: true; text?: string; bytes?: Uint8Array; ms: number } | { id: number; ok: false; error: string };
 
 const dec = new TextDecoder();
 const enc = new TextEncoder();
 let ready: Promise<AgariumExports> | null = null;
+/** The user's strategies as last sent to this instance. */
+let strategies = '';
 
 function load(): Promise<AgariumExports> {
   ready ??= (async () => {
@@ -34,18 +36,27 @@ scope.onmessage = async (e) => {
     const W = await load();
     const t0 = performance.now();
     const out = (n: number) => new Uint8Array(W.memory.buffer, W.out_ptr(), n).slice();
+    const put = (text: string) => {
+      const b = enc.encode(text);
+      const ptr = W.in_buf(b.length); // may grow memory: read the buffer after
+      new Uint8Array(W.memory.buffer, ptr, b.length).set(b);
+    };
+    if (m.strategies !== undefined && m.strategies !== strategies) {
+      put(m.strategies);
+      const s = W.set_strategies();
+      if (s < 0) throw new Error(dec.decode(out(-s)));
+      strategies = m.strategies;
+    }
     let r: number;
     if (m.type === 'match') {
       r = W.record_match(m.seed, m.minutes, m.bots);
     } else {
-      const b = enc.encode(m.job);
-      const ptr = W.in_buf(b.length); // may grow memory: read the buffer after
-      new Uint8Array(W.memory.buffer, ptr, b.length).set(b);
-      r = m.type === 'run' ? W.arena_run() : W.arena_record();
+      put(m.job);
+      r = m.type === 'run' ? W.arena_run() : m.type === 'record' ? W.arena_record() : m.type === 'compare' ? W.compare_run() : W.compare_record();
     }
     if (r < 0) throw new Error(dec.decode(out(-r)));
     const ms = performance.now() - t0;
-    if (m.type === 'run') scope.postMessage({ id: m.id, ok: true, text: dec.decode(out(r)), ms });
+    if (m.type === 'run' || m.type === 'compare') scope.postMessage({ id: m.id, ok: true, text: dec.decode(out(r)), ms });
     else { const bytes = out(r); scope.postMessage({ id: m.id, ok: true, bytes, ms }, [bytes.buffer]); }
   } catch (err) {
     scope.postMessage({ id: m.id, ok: false, error: err instanceof Error ? err.message : String(err) });

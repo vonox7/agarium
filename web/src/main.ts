@@ -1,5 +1,6 @@
 import { Renderer } from './gl';
-import { initLab, openLab } from './lab';
+import { initLab, openLab, openShared } from './lab';
+import { initLibrary, onStrategiesChange, strategies } from './library';
 import { Pool } from './pool';
 import { renderReport } from './report';
 import { cellArrow, drawBrain, drawBrainOnCell, worldTips } from './brain';
@@ -57,9 +58,20 @@ async function boot(): Promise<void> {
   const saved = localStorage.getItem('roster');
   if (saved) $<HTMLInputElement>('#roster').value = saved;
   bindUi();
-  initLab({ W, pool, openReplay, status: (t) => { $('#labCard').textContent = t || 'Evolve a strategy with a genetic search, right here in the browser.'; } });
+  initLibrary(W, pool);
+  onStrategiesChange(renderMineChips);
+  renderMineChips();
+  initLab({ W, pool, openReplay, play: (roster) => { $<HTMLInputElement>('#roster').value = roster; startGame(); }, status: (t) => { $('#labCard').textContent = t || 'Evolve a strategy with a genetic search, right here in the browser.'; } });
   startDemo();
   showMenu();
+  // A shared strategy link (on load, or pasted into an open tab): offer to add it.
+  const shared = () => {
+    if (!location.hash.startsWith('#s=')) return;
+    if (openShared(location.hash)) $('#menu').classList.add('hidden');
+    history.replaceState(null, '', location.pathname + location.search);
+  };
+  shared();
+  addEventListener('hashchange', shared);
   requestAnimationFrame(loop);
 }
 
@@ -160,6 +172,16 @@ function startDemo(): void {
   if (W.start_play((Math.random() * 1e9) >>> 0, 3, 0) < 0) return;
   setMode('demo');
   setCam('leader');
+}
+
+/** Custom game: one chip per strategy of the user's. */
+function renderMineChips(): void {
+  const mine = strategies();
+  const g = $('#presetsMine');
+  g.classList.toggle('hidden', !mine.length);
+  g.querySelector('span')!.innerHTML = mine
+    .map((s) => `<button data-p="${esc(s.name)}" data-tip="${esc(`**${s.name}** · ${s.kind}\n${s.from ? `Trained from ${s.from}` : 'Imported'}\n\n**Click** to add 20`)}">${esc(s.name)}</button>`)
+    .join('');
 }
 
 function startGame(): void {

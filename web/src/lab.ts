@@ -1,8 +1,10 @@
 // Training lab: runs the genetic search (Rust `Trainer` in the page's wasm)
 // with the games spread over a pool of workers, and draws what happens.
+import { compareWith, initCompare, renderCompare } from './compare';
+import { addStrategy, decodeShare, freeName, nameProblem, onStrategiesChange, parse, removeStrategy, shareUrl, strategies, strategyCss } from './library';
 import { Pool } from './pool';
 import { hideTip, showTip } from './tips';
-import type { AgariumExports, Score6, TrainGen, TrainState } from './types';
+import type { AgariumExports, MyStrategy, Score6, TrainGen, TrainState } from './types';
 
 export interface LabHooks {
   W: AgariumExports;
@@ -11,6 +13,8 @@ export interface LabHooks {
   openReplay(bytes: Uint8Array): Promise<void>;
   /** Training status changed (for the start screen's card). */
   status(text: string): void;
+  /** Start a game (with the human) against this roster. */
+  play(roster: string): void;
 }
 
 type Size = 'quick' | 'normal' | 'long';
@@ -65,7 +69,6 @@ export function initLab(hooks: LabHooks): void {
   H = hooks;
   H.pool.resize(prefs.workers);
   const chips = $('#labFrom');
-  chips.innerHTML = STRATS.map((s) => `<button data-from="${s}">${s}</button>`).join('');
   chips.onclick = (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-from]');
     if (b && !state) { prefs.from = b.dataset.from!; savePrefs(); syncForm(); }
@@ -86,6 +89,27 @@ export function initLab(hooks: LabHooks): void {
   $('#labStart').onclick = () => (running ? pause() : start());
   $('#labReset').onclick = reset;
   $('#labDownload').onclick = download;
+  $('#labSaveBtn').onclick = saveChampion;
+  $('#labName').onkeydown = (e) => { if (e.key === 'Enter') saveChampion(); };
+  $('#labTabs').onclick = (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-tab]');
+    if (b) showTab(b.dataset.tab!);
+  };
+  $('#labMine').addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-act]');
+    if (b) mineAction(b.dataset.act!, b.dataset.name!, b);
+  });
+  const imp = $<HTMLInputElement>('#labImport');
+  imp.onchange = async () => {
+    const f = imp.files?.[0];
+    imp.value = '';
+    if (f) importText(await f.text(), f.name.replace(/\.(genome|txt)$/, ''));
+  };
+  initCompare({ pool: H.pool, openReplay: H.openReplay, weights: () => prefs.w, color: (n) => strategyCss(n) });
+  onStrategiesChange(() => { renderFrom(); renderMine(); renderCompare(); });
+  renderFrom();
+  renderMine();
+  restoreRun();
   const chart = $<HTMLCanvasElement>('#labChart');
   chart.onmousemove = (e) => {
     hoverGen = genAt(chart, e.offsetX);
@@ -102,11 +126,30 @@ export function initLab(hooks: LabHooks): void {
   syncForm();
 }
 
-export function openLab(): void {
+export function openLab(tab?: string): void {
   $('#lab').classList.remove('hidden');
+  showTab(tab ?? currentTab);
+}
+
+let currentTab = 'train';
+function showTab(tab: string): void {
+  currentTab = tab;
+  for (const b of document.querySelectorAll<HTMLElement>('#labTabs [data-tab]')) b.classList.toggle('on', b.dataset.tab === tab);
+  for (const p of document.querySelectorAll<HTMLElement>('#lab [data-pane]')) p.classList.toggle('hidden', p.dataset.pane !== tab);
+  hideTip();
+  if (tab === 'train') { syncForm(); draw(); renderGen(); }
+  if (tab === 'compare') renderCompare();
+  if (tab === 'mine') renderMine();
+}
+
+/** "What to train": built-in strategies, then the user's own. */
+function renderFrom(): void {
+  const mine = strategies();
+  if (prefs.from && !STRATS.includes(prefs.from) && !mine.some((s) => s.name === prefs.from)) prefs.from = 'hunter';
+  $('#labFrom').innerHTML = [...STRATS, ...mine.map((s) => s.name)]
+    .map((s) => `<button data-from="${esc(s)}"><span class="dot" style="background:${strategyCss(s)}"></span>${esc(s)}</button>`)
+    .join('');
   syncForm();
-  draw();
-  renderGen();
 }
 
 const PART_TIPS = [
@@ -163,6 +206,10 @@ function reset(): void {
   H.pool.clearQueue();
   running = pausing = false;
   state = null;
+  H.W.train_clear();
+  localStorage.removeItem(RUN_KEY);
+  $('#labSaveMsg').textContent = '';
+  $<HTMLInputElement>('#labName').value = '';
   selected = hoverGen = -1;
   syncForm();
   draw();
@@ -197,6 +244,7 @@ async function runGeneration(id: number): Promise<void> {
   elapsed += (performance.now() - t0) / 1000;
   t0 = performance.now();
   refresh();
+  persistRun();
   if (selected === state!.history.length - 2 || selected < 0) selected = state!.history.length - 1;
   draw();
   renderGen();
@@ -237,7 +285,13 @@ function syncForm(): void {
   startBtn.textContent = running ? (pausing ? 'Pausing…' : 'Pause') : state ? (done ? 'Finished' : 'Continue') : 'Start training';
   startBtn.disabled = done || pausing;
   $<HTMLButtonElement>('#labReset').disabled = !state || running;
-  $<HTMLButtonElement>('#labDownload').disabled = !state?.history.length;
+  const has = !!state?.history.length;
+  $<HTMLButtonElement>('#labDownload').disabled = !has;
+  $<HTMLButtonElement>('#labSaveBtn').disabled = !has;
+  const name = $<HTMLInputElement>('#labName');
+  name.disabled = !has;
+  if (has && !name.value) name.value = freeName(`${state!.label.replace(/-t\d+$/, '')}-t`);
+  $('#labMineN').textContent = strategies().length ? String(strategies().length) : '';
   $('#labStatus').innerHTML = error ? `<span class="err">Error: ${esc(error)}</span>` : statusHtml();
   const card = !state ? '' : running ? `Training ${state.label}: generation ${state.gen + 1}${state.gens ? ` of ${state.gens}` : ''}…` : `${state.label}: ${state.gen} generations trained`;
   H.status(card);
@@ -525,4 +579,151 @@ function download(): void {
   a.download = `${state?.label ?? 'bot'}-trained.genome`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+// ---- saving, resuming, my strategies ----------------------------------------
+
+const RUN_KEY = 'lab-run';
+
+/** Store the run after every generation, so a reload can continue it. */
+function persistRun(): void {
+  for (const keep of [5, 0]) {
+    const n = H.W.train_save(keep);
+    if (!n) return;
+    try {
+      localStorage.setItem(RUN_KEY, JSON.stringify({ text: out(n), elapsed, size: prefs.size }));
+      return;
+    } catch {
+      // Over the storage quota: try again without the old populations.
+    }
+  }
+}
+
+function restoreRun(): void {
+  const raw = localStorage.getItem(RUN_KEY);
+  if (!raw) return;
+  try {
+    const saved = JSON.parse(raw) as { text: string; elapsed: number; size: Size };
+    input(saved.text);
+    const r = H.W.train_load();
+    if (r < 0) throw new Error(out(-r));
+    refresh();
+    elapsed = saved.elapsed;
+    if (saved.size) prefs.size = saved.size;
+    selected = (state?.history.length ?? 0) - 1;
+    syncForm();
+  } catch (e) {
+    console.warn('could not restore the training run:', e);
+    localStorage.removeItem(RUN_KEY);
+    H.W.train_clear();
+    state = null;
+  }
+}
+
+function saveChampion(): void {
+  if (!state?.history.length) return;
+  const name = $<HTMLInputElement>('#labName').value.trim();
+  const msg = $('#labSaveMsg');
+  const problem = nameProblem(name);
+  if (problem) { msg.innerHTML = `<span class="err">${esc(problem)}</span>`; return; }
+  const p = parse(out(H.W.train_champion()));
+  if (!p) return;
+  const last = state.history[state.history.length - 1];
+  addStrategy(name, p.kind, p.genome, { from: state.label, score: last.t[4] });
+  msg.innerHTML = `Saved as <b>${esc(name)}</b>. Find it under My strategies.`;
+  $<HTMLInputElement>('#labName').value = freeName(`${state.label.replace(/-t\d+$/, '')}-t`);
+}
+
+function importText(text: string, fallback: string): boolean {
+  const p = parse(text);
+  if (!p) { showShared(`<span class="err">That file is not a genome.</span>`); return false; }
+  const name = nameProblem(p.label) ? freeName(`${(p.label || fallback).replace(/-?\d+$/, '')}-`) : p.label;
+  addStrategy(name, p.kind, p.genome);
+  showShared(`Added <b>${esc(name)}</b> (${esc(p.kind)}).`);
+  return true;
+}
+
+function showShared(html: string): void {
+  $('#labShared').innerHTML = html ? `<div class="shared">${html}</div>` : '';
+}
+
+/** A share link was opened: offer to add the strategy. Returns false if the hash is not one. */
+export function openShared(hash: string): boolean {
+  const s = decodeShare(hash);
+  if (!s) return false;
+  openLab('mine');
+  const exists = strategies().find((m) => m.name === s.name);
+  const same = (a: number[], b: number[]) => a.length === b.length && a.every((v, i) => Math.fround(v) === Math.fround(b[i]));
+  if (exists && same(parse(exists.text)?.genome ?? [], s.genome)) {
+    showShared(`<b>${esc(s.name)}</b> is already one of your strategies.`);
+    return true;
+  }
+  showShared(`Someone shared the strategy <b>${esc(s.name)}</b> (${esc(s.kind)}) with you. <button id="labAddShared" class="primary">Add to my strategies</button>`);
+  $('#labAddShared').onclick = () => {
+    const name = nameProblem(s.name) ? freeName(`${s.name}-`) : s.name;
+    addStrategy(name, s.kind, s.genome, { from: 'shared link' });
+    showShared(`Added <b>${esc(name)}</b>.`);
+  };
+  return true;
+}
+
+function renderMine(): void {
+  const list = strategies();
+  $('#labMineN').textContent = list.length ? String(list.length) : '';
+  const el = $('#labMine');
+  if (!list.length) {
+    el.innerHTML = '<p class="hint">None yet. Train a bot and press <b>Save</b>, import a .genome file, or open a share link.</p>';
+    return;
+  }
+  const date = (t: number) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  el.innerHTML = `<table class="mine"><tr><th>Name</th><th>Algorithm</th><th>Origin</th><th data-tip="**Champion score** when it was saved\n1.0 = as good as an average opponent in training.">Score</th><th>Saved</th><th></th></tr>
+    ${list.map((s: MyStrategy) => `<tr>
+      <td><span class="dot" style="background:${strategyCss(s.name)}"></span><b>${esc(s.name)}</b></td>
+      <td>${esc(s.kind)}</td>
+      <td class="hint">${s.from ? (s.from === 'shared link' ? 'shared link' : `trained from ${esc(s.from)}`) : 'imported'}</td>
+      <td>${s.score != null ? s.score.toFixed(2) : '–'}</td>
+      <td class="hint">${date(s.saved)}</td>
+      <td class="acts">
+        <button data-act="play" data-name="${esc(s.name)}" data-tip="**Play against it**\nA game with 40 of these among the usual bots.">Play against</button>
+        <button data-act="compare" data-name="${esc(s.name)}" data-tip="**Compare**\nAgainst the built-in strategies, in the Compare tab.">Compare</button>
+        <button data-act="train" data-name="${esc(s.name)}" data-tip="**Train more**\nA new training run starting from this strategy.">Train more</button>
+        <button data-act="share" data-name="${esc(s.name)}" data-tip="**Copy a share link**\nAnyone opening it can add this strategy.">Share link</button>
+        <button data-act="download" data-name="${esc(s.name)}" data-tip="**Download** as a .genome file">⇩</button>
+        <button data-act="delete" data-name="${esc(s.name)}" class="danger" data-tip="**Delete** from this browser">✕</button>
+      </td></tr>`).join('')}</table>`;
+}
+
+function mineAction(act: string, name: string, b: HTMLElement): void {
+  const s = strategies().find((m) => m.name === name);
+  if (!s) return;
+  hideTip();
+  if (act === 'play') {
+    $('#lab').classList.add('hidden');
+    H.play(`${name}:40, hunter:35, farmer:35, coward:25, neural:20, radar:20, random:5`);
+  } else if (act === 'compare') {
+    compareWith(name);
+    showTab('compare');
+  } else if (act === 'train') {
+    if (running) { showShared('<span class="err">Pause and reset the current training run first.</span>'); return; }
+    if (state) reset();
+    prefs.from = name;
+    savePrefs();
+    renderFrom();
+    showTab('train');
+  } else if (act === 'share') {
+    const url = shareUrl(s);
+    void navigator.clipboard?.writeText(url).then(
+      () => { b.textContent = 'Link copied ✓'; setTimeout(() => { b.textContent = 'Share link'; }, 1800); },
+      () => showShared(`Share link: <code>${esc(url)}</code>`),
+    );
+  } else if (act === 'download') {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([s.text], { type: 'text/plain' }));
+    a.download = `${s.name}.genome`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  } else if (act === 'delete') {
+    if (b.dataset.sure) removeStrategy(name);
+    else { b.dataset.sure = '1'; b.textContent = 'Delete?'; setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = '✕'; } }, 2500); }
+  }
 }

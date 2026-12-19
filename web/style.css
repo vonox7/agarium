@@ -221,7 +221,7 @@ button.big { font-size: 17px; padding: 12px 22px; border-radius: 10px; }
 .card.start footer a { color: var(--accent); text-decoration: none; }
 
 /* training lab */
-.card.lab { width: min(1180px, 96vw); }
+.card.lab { width: min(1180px, 96vw); min-height: min(820px, 92vh); }
 .card.lab .sub { max-width: 760px; }
 .labgrid { display: grid; grid-template-columns: 290px 1fr; gap: 28px; margin-top: 12px; }
 .lab h3 { margin: 18px 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--dim); font-weight: 600; }
@@ -256,3 +256,35 @@ button:disabled { opacity: .55; cursor: default; }
 .labgames button { padding: 4px 9px; font-size: 12px; }
 @media (max-width: 860px) { .labgrid { grid-template-columns: 1fr; } }
 @media (max-width: 640px) { .paths { grid-template-columns: 1fr; } }
+
+.lab .tabs { margin: 4px 0 8px; }
+.lab .tabs button { padding: 7px 16px; font-size: 14px; }
+.lab .tabs i { font-style: normal; color: var(--dim); font-size: 12px; }
+.savebox { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.savebox label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--dim); }
+.lab input[type=text] { font: inherit; color: var(--text); background: rgba(10,14,28,.9); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; width: 100%; }
+.savebox .labbtns { margin-top: 8px; }
+.savebox #labSaveBtn { flex: 1; }
+.cmppick { display: flex; flex-wrap: wrap; gap: 6px; }
+.cmppick button { opacity: .5; display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; }
+.cmppick button.on { opacity: 1; background: rgba(110,231,255,.16); }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: baseline; }
+.cmppick .dot { margin: 0; }
+table.cmp, table.mine { border-collapse: collapse; width: 100%; font-size: 13px; }
+table.cmp th, table.cmp td, table.mine th, table.mine td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+table.cmp th, table.mine th { color: var(--dim); font-weight: 500; }
+table.cmp td:nth-child(2), table.cmp th:nth-child(2), table.mine td:nth-child(-n+3), table.mine th:nth-child(-n+3) { text-align: left; }
+table.cmp .rk { color: var(--dim); width: 20px; }
+table.cmp .barc { width: 46%; text-align: left; }
+table.cmp .barc b { font-weight: 600; margin-left: 8px; }
+.bar1 { position: relative; display: inline-block; vertical-align: middle; width: calc(100% - 92px); height: 12px; background: rgba(255,255,255,.05); border-radius: 3px; }
+.bar1 i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; opacity: .85; }
+.bar1 s { position: absolute; top: 5px; height: 2px; background: rgba(255,255,255,.75); }
+.bar1 u { position: absolute; top: -3px; bottom: -3px; width: 1px; background: rgba(255,255,255,.6); }
+table.mine td.acts { text-align: right; }
+table.mine td.acts button { padding: 3px 8px; font-size: 12px; margin-left: 4px; }
+table.mine button.danger:hover { background: rgba(255,94,122,.35); }
+.minehead { display: flex; gap: 16px; align-items: center; justify-content: space-between; margin: 8px 0 12px; }
+.minehead .hint { max-width: 720px; margin: 0; }
+.minehead .button { white-space: nowrap; }
+.shared { padding: 12px 14px; border-radius: 10px; background: rgba(110,231,255,.08); border: 1px solid rgba(110,231,255,.3); margin-bottom: 12px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
