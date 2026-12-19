@@ -584,13 +584,11 @@ function loop(now: number): void {
       hud = json<Hud>(W.hud());
       updateHud(n);
       drawMinimap();
-      cellBrain = null;
-      if (mode !== 'demo') drawBrain($('#brain'), () => {
-        const len = W.brain();
-        cellBrain = len ? json<Brain>(len) : null;
-        return cellBrain;
-      });
+      const len = mode !== 'demo' ? W.brain() : 0;
+      cellBrain = len ? json<Brain>(len) : null;
     }
+    // Every frame, from the eased snapshot, so the panel glides like the overlay.
+    if (mode !== 'demo') drawBrain($('#brain'), () => shownBrain);
   } else {
     renderer.draw(W.memory, 0, 0, [6000, 6000, vh / 12000], vw, vh, 12000);
   }
@@ -628,8 +626,10 @@ function easeBrain(dt: number): void {
     t.terms.forEach((tt, i) => { const st = s.terms[i]; for (let j = 1; j < 4; j++) st[j] = (st[j] as number) + ((tt[j] as number) - (st[j] as number)) * k; });
     mix(s.dir, t.dir);
     s.split = t.split; s.threatened = t.threatened; s.walls = t.walls; s.remembered = t.remembered;
-  } else if ((s.type === 'net' && t.type === 'net') || (s.type === 'radar' && t.type === 'radar')) {
+  } else if (s.type === 'net' && t.type === 'net') {
     mix(s.x, t.x); mix(s.h, t.h); mix(s.y, t.y);
+  } else if (s.type === 'radar' && t.type === 'radar') {
+    mix(s.x, t.x); mix(s.h, t.h); mix(s.y, t.y); mix(s.dir, t.dir); mix(s.p, t.p); mix(s.score, t.score);
   }
 }
 let showIntents = localStorage.getItem('intents') !== '0';
