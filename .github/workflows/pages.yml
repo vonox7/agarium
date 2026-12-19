@@ -20,17 +20,25 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      # Bun installs in the background while the Rust toolchain and cache restore.
+      - id: bun
+        uses: oven-sh/setup-bun@v2
+        background: true
+        with:
+          bun-version: 1.5.0
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.5.0
+      - wait: bun
       - run: bun install --frozen-lockfile || bun install
-      - run: bunx tsc -p web
-      - run: cargo test --release
-      - run: ./build.sh
+      # Typecheck, native tests and the wasm build are independent. Tests get their
+      # own target dir so cargo's build-directory lock doesn't serialize them with
+      # the wasm build (both would lock target/release for host artifacts).
+      - parallel:
+          - run: bunx tsc -p web
+          - run: cargo test --release --target-dir target/test
+          - run: ./build.sh
       - uses: actions/upload-pages-artifact@v5
         with:
           path: dist
