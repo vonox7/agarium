@@ -26,15 +26,15 @@ const COLORS: Record<string, string> = {
 const ALGORITHM: Record<string, string> = {
   human: '{human}\nYou, steering with the mouse.',
   field: 'Adds up weighted pulls ({food}, {prey}, {danger}, {wall}…) and moves along the sum.\nStrategies = different weights: {hunter}, {farmer}, {coward}.',
-  neural: 'A tiny neural net: **13 inputs → 6 → 3 outputs**.\nReads summed directions, decides where to go and when to split.',
+  neural: 'A tiny neural net: **13 inputs → 6 → 4 outputs**.\nReads summed directions, decides where to go, when to split and when to eject.',
   radar: 'A neural net that sees the screen as **8 directions × 4 senses**: {food}, {threat}, {prey}, {obstacle}.',
   random: 'Baseline: moves, splits and ejects **at random**.\nThe floor every strategy should beat.',
 };
 
 const FIELD_STRATEGY: Record<string, string> = {
-  hunter: 'Chases smaller cells and **splits onto them**.',
+  hunter: 'Chases smaller cells and **splits onto them**.\nShoots viruses at big enemies.',
   farmer: 'Mostly **eats food**, avoids fights, plays safe.',
-  coward: 'Keeps **far away** from anything bigger and hides under viruses.',
+  coward: 'Keeps **far away** from anything bigger and hides under viruses.\nShoots viruses at big enemies.',
 };
 
 /** Which algorithm a strategy name belongs to, when only the name is known. */
@@ -88,6 +88,8 @@ const TERMS: Record<string, string> = {
   'move x': '**move x** · output\nWhere to steer: {-} left · {+} right',
   'move y': '**move y** · output\nWhere to steer: {-} up · {+} down',
   split: '**split** · output\nAbove 0 = split now.\nOnly acted on when a split would hit prey.',
+  eject: '**eject** · output\nAbove 0 = press W: shoot a blob of mass the way it moves.\nNew, so it starts silent; evolution can find uses for it.',
+  'virus shot': '**Virus shot**\nA big enemy is behind a virus: standing still and ejecting mass into the virus until it bursts, which fires a new virus straight at the enemy.',
   // states & overlays
   safe: '{safe}\nNothing on screen can eat this cell right now.',
   threatened: '{threatened}\nA bigger cell nearby could eat this cell.',

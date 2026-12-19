@@ -58,12 +58,13 @@ Two separate ideas:
 
 | algorithm | built-in strategies | idea |
 |---|---|---|
-| `field` | `hunter` (chases prey, splits onto it), `farmer` (eats food, avoids fights), `coward` (flees, hides under viruses) | weighted steering field: food, prey, threat, memory, virus, wall, hide, split-kill |
-| `neural` | default weights | tiny MLP 13 → 6 → 3 on the summed steering vectors + merge readiness (105 weights) |
-| `radar` | default weights | MLP 36 → 8 → 3 on an egocentric radar: 8 directions × {food, threat, prey, obstacle} + size, split shot, cells, merge ready (323 weights) |
+| `field` | `hunter` (chases prey, splits onto it), `farmer` (eats food, avoids fights), `coward` (flees, hides under viruses) | weighted steering field: food, prey, threat, memory, virus, wall, hide, split-kill; virus shots (eject into a virus until it fires at a big enemy behind it) |
+| `neural` | default weights | tiny MLP 13 → 6 → 4 (move x/y, split, eject) on the summed steering vectors + merge readiness (112 weights) |
+| `radar` | default weights | MLP 36 → 8 → 4 (move x/y, split, eject) on an egocentric radar: 8 directions × {food, threat, prey, obstacle} + size, split shot, cells, merge ready (332 weights) |
 | `random` | default | baseline |
 
-`glutton` is accepted as an old name for `farmer`.
+`glutton` is accepted as an old name for `farmer`. Net genomes saved before the `eject` output (or the
+`merge ready` input) existed load with zero weights there, so they behave exactly as before.
 
 Rosters: `"200"` (default mix) or `"hunter:40, hunter{prey=6;threat=2}:20, radar@radar.genome:30, random:10"`.
 

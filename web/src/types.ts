@@ -155,6 +155,8 @@ export interface BrainField {
   terms: [string, number, number, number][];
   dir: [number, number];
   split: boolean;
+  /** Virus shot in progress: ejects still needed, or null. */
+  shot: number | null;
   threatened: boolean;
   walls: number;
   remembered: number;
@@ -165,6 +167,8 @@ export interface BrainRadar {
   sectors: number;
   channels: string[];
   globals: string[];
+  /** Output names (older builds: move x, move y, split). */
+  outputs?: string[];
   /** inputs: channel-major (channel * sectors + sector), then globals */
   x: number[];
   h: number[];

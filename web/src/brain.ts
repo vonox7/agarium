@@ -46,7 +46,7 @@ export function drawBrain(panel: HTMLElement, getData: () => Brain | null): void
   ctx.clearRect(0, 0, w, h);
   const title = panel.querySelector<HTMLElement>('.btitle')!;
   if (d.type === 'radar') {
-    if (last !== 'radar') title.innerHTML = `<span class="tt" data-tip="${esc(explain('radar')! + '\n\n**Left:** what it senses now\n**Middle:** its 8 hidden neurons\n**Right:** its 3 outputs\nHover any label for details.')}">Radar net</span>`;
+    if (last !== 'radar') title.innerHTML = `<span class="tt" data-tip="${esc(explain('radar')! + '\n\n**Left:** what it senses now\n**Middle:** its 8 hidden neurons\n**Right:** its outputs\nHover any label for details.')}">Radar net</span>`;
     drawRadar(d, w, h);
   } else if (d.type === 'net') {
     if (last !== 'net') title.innerHTML = `<span class="tt" data-tip="${esc(explain('neural')! + '\n\nLines = weights: {+} cyan · {-} orange\nBrightness = signal flowing now\nHover any label for details.')}">Neural net</span>`;
@@ -234,12 +234,12 @@ function drawField(d: BrainField, w: number, h: number): void {
   const th = d.threatened ? '● threatened' : '○ safe';
   ctx.fillText(th, bx, y);
   addTip(panelTips, ctx, th, bx, y);
-  ctx.fillStyle = d.split ? '#ffd24f' : '#8592b8';
-  const st = d.split ? '● split attack!' : `walls ${d.walls}/4 · memory ${d.remembered}`;
+  ctx.fillStyle = d.split || d.shot != null ? '#ffd24f' : '#8592b8';
+  const st = d.split ? '● split attack!' : d.shot != null ? `● virus shot · ${d.shot} to go` : `walls ${d.walls}/4 · memory ${d.remembered}`;
   let sx = bx + ctx.measureText(th).width + 14;
   if (sx + ctx.measureText(st).width > w - 4) { sx = bx; y += 16; }
   ctx.fillText(st, sx, y);
-  addTip(panelTips, ctx, st, sx, y, d.split ? explain('split attack!') : '**walls**: map edges this bot has seen (of 4)\n**memory**: cells it remembers that are now off screen');
+  addTip(panelTips, ctx, st, sx, y, d.split ? explain('split attack!') : d.shot != null ? explain('virus shot') : '**walls**: map edges this bot has seen (of 4)\n**memory**: cells it remembers that are now off screen');
 }
 
 // food = pale blue (pellets are pastel), threat = red, prey = yellow, obstacle = virus green
@@ -359,7 +359,8 @@ function drawRadar(d: BrainRadar, w: number, h: number): void {
     pos.push([px, py]);
   }
   const w2 = nh * ni + nh;
-  const ox = w - 64, oys = [h * 0.25, h * 0.5, h * 0.75];
+  const outNames = d.outputs ?? ['move x', 'move y', 'split', 'eject'].slice(0, no);
+  const ox = w - 64, oys = outNames.map((_, k) => (h * (k + 1)) / (outNames.length + 1));
   for (let k = 0; k < no; k++) for (let j = 0; j < nh; j++) {
     const wt = g[w2 + k * nh + j];
     if (Math.abs(wt) < 0.05) continue;
@@ -391,7 +392,7 @@ function drawRadar(d: BrainRadar, w: number, h: number): void {
       if (Math.abs(wt) > 0.05) rows.push({ w: Math.abs(wt), line: `${sign(wt)} **${n}** ${Math.abs(wt).toFixed(1)}` });
     });
     rows.sort((a, b) => b.w - a.w);
-    const outs = ['move x', 'move y', 'split'].map((n, k) => ({ label: `**${n}**`, w: g[w2 + k * nh + j] }));
+    const outs = (d.outputs ?? ['move x', 'move y', 'split', 'eject'].slice(0, no)).map((n, k) => ({ label: `**${n}**`, w: g[w2 + k * nh + j] }));
     const tip = neuronTip(j, hid[j], g[nh * ni + j], rows.map((r) => r.line), outs);
     if (tip.startsWith('**Unused')) {
       ctx.setLineDash([3, 4]); ctx.strokeStyle = 'rgba(170,182,220,0.22)'; ctx.lineWidth = 1;
@@ -408,7 +409,7 @@ function drawRadar(d: BrainRadar, w: number, h: number): void {
     panelTips.push({ x: px - gr, y: py - gr, w: 2 * gr, h: 2 * gr, text: tip + legend });
   }
   ctx.font = '11px ui-sans-serif, system-ui, sans-serif';
-  ['move x', 'move y', 'split'].forEach((name, k) => {
+  outNames.forEach((name, k) => {
     ctx.beginPath(); ctx.arc(ox, oys[k], 7, 0, Math.PI * 2);
     ctx.fillStyle = signed(y[k], 0.15 + 0.85 * Math.min(1, Math.abs(y[k]))); ctx.fill();
     ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 1; ctx.stroke();
@@ -476,8 +477,8 @@ export function drawBrainOnCell(c: CanvasRenderingContext2D, cx: number, cy: num
     caption(c, `merge ${(g[3] ?? 1).toFixed(2)} · split shot ${g[1] ? 'yes' : 'no'}`, cx, cy + r0 + 4 * 8 * dpr + 14 * dpr, '#dfe7ff', dpr);
   } else if (d.type === 'field') {
     pulls(d.terms.map(([n, x, y, w]) => ({ n, x: x * w, y: y * w })), d.dir);
-    const state = d.split ? 'split attack!' : d.threatened ? 'threatened' : 'safe';
-    caption(c, state, cx, cy + r0 + 14 * dpr, d.split ? '#ffd24f' : d.threatened ? '#ff6b81' : '#9fb0d8', dpr);
+    const state = d.split ? 'split attack!' : d.shot != null ? `virus shot · ${d.shot} to go` : d.threatened ? 'threatened' : 'safe';
+    caption(c, state, cx, cy + r0 + 14 * dpr, d.split || d.shot != null ? '#ffd24f' : d.threatened ? '#ff6b81' : '#9fb0d8', dpr);
   } else {
     // Tiny net: inputs come as x/y pairs ("food x", "food y", ...).
     const list: { n: string; x: number; y: number }[] = [];
@@ -487,7 +488,7 @@ export function drawBrainOnCell(c: CanvasRenderingContext2D, cx: number, cy: num
     }
     pulls(list, [d.y[0], d.y[1]]);
     const mi = d.inputs.indexOf('merge ready');
-    caption(c, `merge ${mi >= 0 ? d.x[mi].toFixed(2) : '–'} · split ${d.y[2] > 0 ? 'wants' : 'no'}`, cx, cy + r0 + 14 * dpr, '#dfe7ff', dpr);
+    caption(c, `merge ${mi >= 0 ? d.x[mi].toFixed(2) : '–'} · split ${d.y[2] > 0 ? 'wants' : 'no'}${(d.y[3] ?? 0) > 0 ? ' · ejecting' : ''}`, cx, cy + r0 + 14 * dpr, '#dfe7ff', dpr);
   }
   c.restore();
 }

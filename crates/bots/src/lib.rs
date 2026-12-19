@@ -48,12 +48,12 @@ fn defaults(kind: &str) -> Vec<f32> {
 pub fn preset(name: &str) -> Option<Spec> {
     // Old name, kept so earlier rosters and replays still load.
     let name = if name == "glutton" { "farmer" } else { name };
-    let field = |label: &str, g: [f32; 13]| Spec { kind: "field".into(), label: label.into(), genome: g.to_vec() };
-    //                     food prey threat margin mem  virus wall wmarg hide split smax minp forget
+    let field = |label: &str, g: [f32; 14]| Spec { kind: "field".into(), label: label.into(), genome: g.to_vec() };
+    //                     food prey threat margin mem  virus wall wmarg hide split smax minp forget vshot
     Some(match name {
-        "hunter" => field("hunter", [1.0, 3.0, 4.0, 200.0, 0.5, 0.5, 2.0, 200.0, 0.0, 1.0, 4.0, 0.06, 4.0]),
-        "farmer" => field("farmer", [1.5, 0.8, 5.0, 350.0, 0.5, 0.5, 2.0, 200.0, 0.0, 0.0, 1.0, 0.06, 4.0]),
-        "coward" => field("coward", [1.0, 0.3, 10.0, 700.0, 1.0, 0.4, 2.0, 250.0, 6.0, 0.0, 1.0, 0.06, 8.0]),
+        "hunter" => field("hunter", [1.0, 3.0, 4.0, 200.0, 0.5, 0.5, 2.0, 200.0, 0.0, 1.0, 4.0, 0.06, 4.0, 1.0]),
+        "farmer" => field("farmer", [1.5, 0.8, 5.0, 350.0, 0.5, 0.5, 2.0, 200.0, 0.0, 0.0, 1.0, 0.06, 4.0, 0.0]),
+        "coward" => field("coward", [1.0, 0.3, 10.0, 700.0, 1.0, 0.4, 2.0, 250.0, 6.0, 0.0, 1.0, 0.06, 8.0, 1.0]),
         "field" => Spec { kind: "field".into(), label: "field".into(), genome: defaults("field") },
         "neural" => Spec { kind: "neural".into(), label: "neural".into(), genome: neural::default_genome() },
         "radar" => Spec { kind: "radar".into(), label: "radar".into(), genome: radar::default_genome() },
@@ -63,27 +63,40 @@ pub fn preset(name: &str) -> Option<Spec> {
 }
 
 /// Instantiate a bot. `seed` makes its own randomness reproducible.
-/// Bring a net genome saved before an input was added up to date: each
-/// hidden unit gets a zero weight for every new input (appended at the end
-/// of its row), so the old net behaves exactly as before. Other genomes
-/// are returned unchanged.
+/// Bring a net genome saved before an input or output was added up to date:
+/// new inputs get a zero weight in every hidden unit (appended at the end of
+/// its row), new outputs a zero row and bias (appended last, and silent:
+/// tanh(0) = 0 never fires). The old net behaves exactly as before. Other
+/// genomes are returned unchanged.
 pub fn upgrade_genome(kind: &str, g: Vec<f32>) -> Vec<f32> {
     let (ni, nh, no) = match kind {
         "neural" => (neural::NI, neural::NH, neural::NO),
         "radar" => (radar::NI, radar::NH, radar::NO),
         _ => return g,
     };
-    let rest = nh + no * nh + no;
-    if g.len() >= nh * ni + rest || g.len() < rest || (g.len() - rest) % nh != 0 {
+    let full = nh * ni + nh + no * nh + no;
+    if g.len() >= full {
         return g;
     }
-    let old_ni = (g.len() - rest) / nh;
-    let mut out = Vec::with_capacity(nh * ni + rest);
+    // Which (inputs, outputs) shape was this saved with? Outputs were only
+    // ever added (the newest is "eject"), so try the current count first.
+    let shape = (no.saturating_sub(1)..=no).rev().find_map(|old_no| {
+        let rest = nh + old_no * nh + old_no;
+        (g.len() >= rest && (g.len() - rest) % nh == 0 && (g.len() - rest) / nh <= ni).then(|| ((g.len() - rest) / nh, old_no))
+    });
+    let Some((old_ni, old_no)) = shape else { return g };
+    let mut out = Vec::with_capacity(full);
     for h in 0..nh {
         out.extend_from_slice(&g[h * old_ni..(h + 1) * old_ni]);
         out.resize(out.len() + (ni - old_ni), 0.0);
     }
-    out.extend_from_slice(&g[nh * old_ni..]);
+    let b1 = nh * old_ni;
+    out.extend_from_slice(&g[b1..b1 + nh]);
+    let w2 = b1 + nh;
+    out.extend_from_slice(&g[w2..w2 + old_no * nh]);
+    out.resize(out.len() + (no - old_no) * nh, 0.0);
+    out.extend_from_slice(&g[w2 + old_no * nh..w2 + old_no * nh + old_no]);
+    out.resize(full, 0.0);
     out
 }
 

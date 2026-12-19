@@ -101,3 +101,32 @@ fn bot_match_continues_live_and_still_replays() {
     assert!(out > 0, "with 2 lives someone should be out after a minute");
     assert!(live.world.players.iter().enumerate().all(|(i, p)| !live.world.out_of_lives(i) || !p.alive));
 }
+
+#[test]
+fn old_net_genomes_without_eject_output_upgrade_silently() {
+    for kind in ["neural", "radar"] {
+        let new = bots::preset(kind).unwrap().genome;
+        let (ni, nh, no) =
+            if kind == "neural" { (bots::neural::NI, bots::neural::NH, bots::neural::NO) } else { (bots::radar::NI, bots::radar::NH, bots::radar::NO) };
+        // Drop the last output (its weight row and its bias) = a genome from before "eject".
+        let w2 = nh * ni + nh;
+        let mut old = new[..w2 + (no - 1) * nh].to_vec();
+        old.extend_from_slice(&new[w2 + no * nh..w2 + no * nh + no - 1]);
+        let up = bots::upgrade_genome(kind, old.clone());
+        assert_eq!(up.len(), new.len());
+        assert!(up[w2 + (no - 1) * nh..w2 + no * nh].iter().all(|&v| v == 0.0), "{kind}: new output row is zero");
+        assert_eq!(up[up.len() - 1], 0.0, "{kind}: new output bias is zero");
+        assert_eq!(&up[..w2 + (no - 1) * nh], &old[..w2 + (no - 1) * nh]);
+        // And one that is missing both the last input and the eject output.
+        let mut older = Vec::new();
+        for h in 0..nh {
+            older.extend_from_slice(&old[h * ni..h * ni + ni - 1]);
+        }
+        older.extend_from_slice(&old[nh * ni..]);
+        let up2 = bots::upgrade_genome(kind, older);
+        assert_eq!(up2.len(), new.len());
+        for h in 0..nh {
+            assert_eq!(up2[h * ni + ni - 1], 0.0);
+        }
+    }
+}

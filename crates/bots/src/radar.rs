@@ -5,7 +5,7 @@
 //! quickly and to draw every unit's receptive field.
 //!
 //! Inputs: 8 sectors x [food, threat, prey, obstacle] + [size, split shot, cells, merge ready].
-//! Network: 35 -> 8 (tanh) -> 3 (tanh): move x, move y, split.
+//! Network: 36 -> 8 (tanh) -> 4 (tanh): move x, move y, split, eject.
 
 use crate::genome::Gene;
 use crate::senses::Perception;
@@ -18,7 +18,8 @@ pub const CHANNELS: [&str; 4] = ["food", "threat", "prey", "obstacle"];
 pub const GLOBALS: [&str; 4] = ["size", "split shot", "cells", "merge ready"];
 pub const NI: usize = SECTORS * CHANNELS.len() + GLOBALS.len();
 pub const NH: usize = 8;
-pub const NO: usize = 3;
+pub const OUTPUTS: [&str; 4] = ["move x", "move y", "split", "eject"];
+pub const NO: usize = OUTPUTS.len();
 pub const N_GENES: usize = NH * NI + NH + NO * NH + NO;
 
 /// Input index of (sector, channel).
@@ -189,7 +190,7 @@ impl Agent for RadarBot {
         }
         let dir = V2::new(self.y[0], self.y[1]);
         let dir = if dir.len2() < 1e-4 { s.food.norm_or(V2::new(1.0, 0.0)) } else { dir.norm_or(V2::ZERO) };
-        Action::toward(c + dir * 600.0)
+        Action::toward(c + dir * 600.0).with_eject(self.y[3] > 0.0)
     }
 
     fn inspect(&self) -> Option<String> {
@@ -202,6 +203,8 @@ impl Agent for RadarBot {
         j.push_str(&CHANNELS.iter().map(|s| format!("\"{s}\"")).collect::<Vec<_>>().join(","));
         j.push_str("],\"globals\":[");
         j.push_str(&GLOBALS.iter().map(|s| format!("\"{s}\"")).collect::<Vec<_>>().join(","));
+        j.push_str("],\"outputs\":[");
+        j.push_str(&OUTPUTS.iter().map(|s| format!("\"{s}\"")).collect::<Vec<_>>().join(","));
         j.push_str("],\"x\":[");
         list(&mut j, &self.x);
         j.push_str("],\"h\":[");
