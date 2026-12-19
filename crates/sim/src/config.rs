@@ -82,6 +82,9 @@ config! {
     /// The same for touching a virus (bigger cells pop on it).
     virus_overlap: f32 = 0.4,
     virus_eat_ratio: f32 = 1.33,
+    /// Cells heavier than this roll over viruses untouched (no pop), so a
+    /// late-game whale can still move through a map full of viruses.
+    virus_pop_max_mass: f32 = 5000.0,
     merge_base_secs: f32 = 20.0,
     merge_mass_secs: f32 = 0.02,
     /// While waiting to merge, siblings may sink into each other by up to this

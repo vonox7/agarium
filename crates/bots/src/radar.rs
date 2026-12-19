@@ -242,7 +242,7 @@ impl Agent for RadarBot {
                     }
                 }
                 Kind::Virus => {
-                    if big.2 >= cfg.virus_eat_ratio * b.mass {
+                    if big.2 >= cfg.virus_eat_ratio * b.mass && big.2 <= cfg.virus_pop_max_mass {
                         let gap = d.len() - big.1 - b.radius;
                         put_max(&mut x, d, 3, (1.0 - gap.max(0.0) / 400.0).max(0.0));
                     }

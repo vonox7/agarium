@@ -177,7 +177,7 @@ impl Perception {
                     if nearest_virus.is_none_or(|v| dc < v.0) {
                         nearest_virus = Some((dc, b.pos));
                     }
-                    if big.2 >= vratio * b.mass && s.n_cells < cfg.max_cells as usize {
+                    if big.2 >= vratio * b.mass && big.2 <= cfg.virus_pop_max_mass && s.n_cells < cfg.max_cells as usize {
                         let d = b.pos - big.0;
                         let dist = d.len().max(1.0);
                         let gap = dist - big.1 - b.radius;

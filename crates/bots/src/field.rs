@@ -49,7 +49,7 @@ pub fn find_virus_shot(o: &Observation) -> Option<Shot> {
     let (mut viruses, mut enemies) = (Vec::new(), Vec::new());
     o.for_each_body(|b| match b.kind {
         Kind::Virus => viruses.push(b),
-        Kind::Cell if !o.is_mine(b) && b.mass >= big => enemies.push(b),
+        Kind::Cell if !o.is_mine(b) && b.mass >= big && b.mass <= cfg.virus_pop_max_mass => enemies.push(b),
         _ => {}
     });
     let mut best: Option<(f32, Shot)> = None;
