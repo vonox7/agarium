@@ -89,8 +89,10 @@ config! {
     merge_creep: f32 = 0.08,
     /// ...and over the last `merge_lead_secs` they visibly slide together.
     merge_lead_secs: f32 = 1.5,
-    /// Viruses only (re)spawn where no player can currently see them.
-    virus_spawn_hidden: u32 = 1,
+    /// 1 = viruses only (re)spawn where no player can see them. Off by default:
+    /// late in a game big players see most of the middle, so hidden spots are
+    /// all near the edges. New viruses grow in on screen instead (renderer).
+    virus_spawn_hidden: u32 = 0,
     decay_per_sec: f32 = 0.002,
     decay_min_mass: f32 = 40.0,
     max_cell_mass: f32 = 22_500.0,

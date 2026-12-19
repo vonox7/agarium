@@ -574,7 +574,15 @@ impl App {
                     Kind::Ejected => (self.color_of(w, b.owner), K_EJECT),
                     Kind::Virus => (0x55e37a, K_VIRUS),
                 };
-                tmp.push((b.radius, Inst { x: p.x, y: p.y, r: b.radius, c: col | kind << 24, shape: ROUND }, b.owner, b.kind, i));
+                // A freshly spawned virus grows in over one second instead of popping up.
+                let mut vr = b.radius;
+                if b.kind == Kind::Virus && b.merge_tick > 0 {
+                    let age = (w.tick as f32 + alpha - (b.merge_tick - 1) as f32) / w.cfg.tick_rate as f32;
+                    if age < 1.0 {
+                        vr *= smoothstep(0.0, 1.0, age).max(0.05);
+                    }
+                }
+                tmp.push((b.radius, Inst { x: p.x, y: p.y, r: vr, c: col | kind << 24, shape: ROUND }, b.owner, b.kind, i));
             });
             tmp.sort_by(|a, b| a.0.total_cmp(&b.0));
             for &(r, mut i, owner, kind, bi) in &tmp {

@@ -839,7 +839,9 @@ impl World {
             vel: V2::ZERO,
             mass: m,
             radius: r,
-            merge_tick: 0,
+            // Viruses never merge: for them this marks "spawned in place at tick
+            // merge_tick - 1" (0 = shot from another virus), so viewers can grow it in.
+            merge_tick: self.tick + 1,
             split_tick: 0,
             feeds: 0,
             alive: true,
