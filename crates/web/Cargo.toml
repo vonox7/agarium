@@ -1,0 +1,13 @@
+[package]
+name = "agarium-web"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "agarium_web"
+crate-type = ["cdylib"]
+
+[dependencies]
+sim.workspace = true
+bots.workspace = true
+replay.workspace = true

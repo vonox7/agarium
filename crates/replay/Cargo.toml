@@ -1,0 +1,12 @@
+[package]
+name = "agarium-replay"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+sim.workspace = true
+bots.workspace = true
+miniz_oxide.workspace = true
+
+[lib]
+name = "replay"

@@ -1,0 +1,22 @@
+[workspace]
+resolver = "3"
+members = ["crates/sim", "crates/bots", "crates/replay", "crates/cli", "crates/web"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+sim = { package = "agarium-sim", path = "crates/sim" }
+bots = { package = "agarium-bots", path = "crates/bots" }
+replay = { package = "agarium-replay", path = "crates/replay" }
+libm = "0.2"
+miniz_oxide = "0.8"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = false
+strip = "none"

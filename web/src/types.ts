@@ -1,0 +1,167 @@
+// Types for the wasm module's raw exports and the JSON it produces.
+// Keep in sync with crates/web/src/lib.rs and crates/replay/src/analysis.rs.
+
+/** Pointers are byte offsets into `memory`; strings/JSON come back via `out_ptr()` + returned length. */
+export interface AgariumExports {
+  memory: WebAssembly.Memory;
+  in_buf(len: number): number;
+  out_ptr(): number;
+  /** roster spec must be written to in_buf first; 1 = ok, negative = -(error length) */
+  start_play(seed: number, think: number): number;
+  /** 1 = ok, negative = -(error message length) */
+  load_replay(): number;
+  watch_own_replay(): number;
+  save_replay(): number;
+  /** Re-simulates up to `maxTicks`; returns progress 0..1 (1 = done). */
+  preprocess(maxTicks: number): number;
+  set_mouse(dx: number, dy: number): void;
+  press_split(): void;
+  press_eject(): void;
+  advance(dtMs: number, simMs: number): number;
+  /** Builds the draw list; returns the instance count (48 bytes each at inst_ptr). */
+  frame(width: number, height: number, dtMs: number): number;
+  inst_ptr(): number;
+  label_ptr(): number;
+  label_count(): number;
+  cam_x(): number;
+  cam_y(): number;
+  cam_scale(): number;
+  world_size(): number;
+  hud(): number;
+  names(): number;
+  report(): number;
+  brain(): number;
+  minimap(): number;
+  seek(tick: number): void;
+  set_speed(s: number): void;
+  set_paused(p: number): void;
+  follow(id: number): void;
+  pick(px: number, py: number, vw: number, vh: number): number;
+  pan(dx: number, dy: number): void;
+  zoom(f: number, ox: number, oy: number): void;
+  stop(): void;
+}
+
+export interface PlayerMeta {
+  name: string;
+  strategy: string;
+  kind: string;
+  human: boolean;
+  /** 0xBBGGRR */
+  color: number;
+  scolor: number;
+}
+
+export interface Hud {
+  mode: 'idle' | 'play' | 'replay';
+  tick: number;
+  end: number;
+  rate: number;
+  ready: boolean;
+  paused: boolean;
+  speed: number;
+  follow: number;
+  bodies: number;
+  pellets: number;
+  cam_scale: number;
+  me?: { alive: boolean; mass: number; cells: number; rank: number; killer: string | null; respawn_in: number; kills: number; pellets: number };
+  /** [player id, mass] of the top 10 */
+  lb: [number, number][];
+  error?: string;
+}
+
+export interface StrategyStats {
+  name: string;
+  count: number;
+  avg_mass: number;
+  avg_peak: number;
+  best_peak: number;
+  kills: number;
+  deaths: number;
+  avg_life_s: number;
+  pellets_per_min: number;
+  mass_share: number;
+  /** per sample, share * 1000 */
+  share_series: number[];
+}
+
+export interface AgentStats {
+  id: number;
+  name: string;
+  strategy: string;
+  human: boolean;
+  peak: number;
+  avg_mass: number;
+  alive_pct: number;
+  kills: number;
+  deaths: number;
+  longest_life_s: number;
+  pellets: number;
+  cells_eaten: number;
+  mass_eaten: number;
+  splits: number;
+  ejects: number;
+  virus_pops: number;
+  /** mass per sample */
+  series: number[];
+  [key: string]: number | string | boolean | number[];
+}
+
+export interface Report {
+  ticks: number;
+  tick_rate: number;
+  sample_every: number;
+  strategies: StrategyStats[];
+  /** strategies x strategies, row-major, row ate column */
+  kill_matrix: number[];
+  agents: AgentStats[];
+  /** [tick, killer id, victim id] */
+  kill_feed: [number, number, number][];
+}
+
+export interface BrainNet {
+  type: 'net';
+  inputs: string[];
+  outputs: string[];
+  x: number[];
+  h: number[];
+  y: number[];
+  /** genome: W1 (nh x ni), b1, W2 (no x nh), b2 */
+  g: number[];
+  ni: number;
+  nh: number;
+  no: number;
+}
+
+export interface BrainField {
+  type: 'field';
+  /** [name, x, y, weight] */
+  terms: [string, number, number, number][];
+  dir: [number, number];
+  split: boolean;
+  threatened: boolean;
+  walls: number;
+  remembered: number;
+}
+
+export interface BrainRadar {
+  type: 'radar';
+  sectors: number;
+  channels: string[];
+  globals: string[];
+  /** inputs: channel-major (channel * sectors + sector), then globals */
+  x: number[];
+  h: number[];
+  y: number[];
+  g: number[];
+  ni: number;
+  nh: number;
+  no: number;
+}
+
+export type Brain = BrainNet | BrainField | BrainRadar;
+
+export interface ReportActions {
+  follow: (id: number) => void;
+  seek: ((tick: number, id: number) => void) | null;
+}

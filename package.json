@@ -1,0 +1,13 @@
+{
+  "name": "agarium-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p web",
+    "build": "./build.sh",
+    "serve": "bunx serve dist -l 8099"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.0"
+  }
+}

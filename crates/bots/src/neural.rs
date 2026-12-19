@@ -1,0 +1,155 @@
+//! A deliberately tiny neural net (13 → 6 → 3, 105 weights) on top of the
+//! same senses the field bot uses. Small enough to draw every weight and
+//! watch every activation live in the UI; the genetic search evolves it.
+
+use crate::genome::Gene;
+use crate::senses::Perception;
+use sim::{Action, Agent, Observation, V2};
+use std::fmt::Write;
+
+pub const INPUTS: [&str; 13] = [
+    "food x", "food y", "danger x", "danger y", "prey x", "prey y", "virus x", "virus y", "wall x", "wall y", "size", "split shot",
+    "merge ready",
+];
+pub const OUTPUTS: [&str; 3] = ["move x", "move y", "split"];
+pub const NI: usize = INPUTS.len();
+pub const NH: usize = 6;
+pub const NO: usize = OUTPUTS.len();
+/// Layout: W1 (NH x NI, row per hidden unit), b1 (NH), W2 (NO x NH), b2 (NO).
+pub const N_GENES: usize = NH * NI + NH + NO * NH + NO;
+
+pub fn genes() -> Vec<Gene> {
+    let d = default_genome();
+    let mut g = Vec::with_capacity(N_GENES);
+    for h in 0..NH {
+        for i in 0..NI {
+            g.push(Gene::new(&format!("w1_{h}_{i}"), d[g.len()], -4.0, 4.0));
+        }
+    }
+    for h in 0..NH {
+        g.push(Gene::new(&format!("b1_{h}"), d[g.len()], -4.0, 4.0));
+    }
+    for o in 0..NO {
+        for h in 0..NH {
+            g.push(Gene::new(&format!("w2_{o}_{h}"), d[g.len()], -4.0, 4.0));
+        }
+    }
+    for o in 0..NO {
+        g.push(Gene::new(&format!("b2_{o}"), d[g.len()], -4.0, 4.0));
+    }
+    g
+}
+
+/// Hand-wired starting point so evolution starts from a working bot:
+/// h0/h1 sum the x/y steering senses (danger weighted most), h2 fires on a
+/// clean split shot. The other units start silent for evolution to use.
+pub fn default_genome() -> Vec<f32> {
+    let mut g = vec![0.0f32; N_GENES];
+    let w1 = |g: &mut Vec<f32>, h: usize, i: usize, v: f32| g[h * NI + i] = v;
+    for (axis, h) in [(0usize, 0usize), (1, 1)] {
+        w1(&mut g, h, axis, 0.8); // food
+        w1(&mut g, h, 2 + axis, 2.5); // danger
+        w1(&mut g, h, 4 + axis, 1.2); // prey
+        w1(&mut g, h, 6 + axis, 1.0); // virus
+        w1(&mut g, h, 8 + axis, 1.5); // wall
+    }
+    w1(&mut g, 2, 11, 3.0);
+    let b1 = NH * NI;
+    g[b1 + 2] = -1.5;
+    let w2 = b1 + NH;
+    g[w2] = 2.0; // move x <- h0
+    g[w2 + NH + 1] = 2.0; // move y <- h1
+    g[w2 + 2 * NH + 2] = 3.0; // split <- h2
+    g[w2 + NO * NH + 2] = -0.5;
+    g
+}
+
+pub struct NeuralBot {
+    g: Vec<f32>,
+    per: Perception,
+    x: [f32; NI],
+    h: [f32; NH],
+    y: [f32; NO],
+}
+
+impl NeuralBot {
+    pub fn new(genome: &[f32]) -> Self {
+        let mut g = genome.to_vec();
+        g.resize(N_GENES, 0.0);
+        NeuralBot { g, per: Perception::new(5.0), x: [0.0; NI], h: [0.0; NH], y: [0.0; NO] }
+    }
+
+    fn forward(&mut self) {
+        let g = &self.g;
+        let b1 = NH * NI;
+        let w2 = b1 + NH;
+        let b2 = w2 + NO * NH;
+        for h in 0..NH {
+            let mut a = g[b1 + h];
+            for i in 0..NI {
+                a += g[h * NI + i] * self.x[i];
+            }
+            self.h[h] = a.tanh();
+        }
+        for o in 0..NO {
+            let mut a = g[b2 + o];
+            for h in 0..NH {
+                a += g[w2 + o * NH + h] * self.h[h];
+            }
+            self.y[o] = a.tanh();
+        }
+    }
+}
+
+fn squash(v: V2) -> V2 {
+    let m = v.len();
+    if m < 1e-6 { V2::ZERO } else { v * (m.tanh() / m) }
+}
+
+impl Agent for NeuralBot {
+    fn think(&mut self, o: &Observation) -> Action {
+        let s = self.per.sense(o, 250.0, 200.0);
+        if s.n_cells == 0 {
+            return Action::toward(s.center);
+        }
+        let danger = squash(s.danger + s.mem_danger * 0.5);
+        let wall = squash(s.wall);
+        let virus = squash(s.virus * 2.0);
+        let size = ((s.mass.max(1.0)).log10() - 1.0) / 3.0;
+        self.x = [
+            s.food.x, s.food.y, danger.x, danger.y, s.prey.x, s.prey.y, virus.x, virus.y, wall.x, wall.y, size,
+            s.split_shot as u8 as f32,
+            o.my_merge_progress(),
+        ];
+        self.forward();
+        let dir = V2::new(self.y[0], self.y[1]);
+        let split = self.y[2] > 0.0 && s.split_shot;
+        if split {
+            return Action::toward(s.prey_pos.unwrap_or(s.center)).with_split(true);
+        }
+        let dir = if dir.len2() < 1e-4 { s.food.norm_or(V2::new(1.0, 0.0)) } else { dir.norm_or(V2::ZERO) };
+        Action::toward(s.center + dir * 600.0)
+    }
+
+    fn inspect(&self) -> Option<String> {
+        let mut j = String::from("{\"type\":\"net\",\"inputs\":[");
+        let list = |j: &mut String, v: &[f32]| {
+            for (k, x) in v.iter().enumerate() {
+                let _ = write!(j, "{}{:.3}", if k > 0 { "," } else { "" }, x);
+            }
+        };
+        j.push_str(&INPUTS.iter().map(|s| format!("\"{s}\"")).collect::<Vec<_>>().join(","));
+        j.push_str("],\"outputs\":[");
+        j.push_str(&OUTPUTS.iter().map(|s| format!("\"{s}\"")).collect::<Vec<_>>().join(","));
+        j.push_str("],\"x\":[");
+        list(&mut j, &self.x);
+        j.push_str("],\"h\":[");
+        list(&mut j, &self.h);
+        j.push_str("],\"y\":[");
+        list(&mut j, &self.y);
+        j.push_str("],\"g\":[");
+        list(&mut j, &self.g);
+        let _ = write!(j, "],\"ni\":{NI},\"nh\":{NH},\"no\":{NO}}}");
+        Some(j)
+    }
+}

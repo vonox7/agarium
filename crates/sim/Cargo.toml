@@ -1,0 +1,10 @@
+[package]
+name = "agarium-sim"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+libm.workspace = true
+
+[lib]
+name = "sim"

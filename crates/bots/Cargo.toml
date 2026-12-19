@@ -1,0 +1,10 @@
+[package]
+name = "agarium-bots"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+sim.workspace = true
+
+[lib]
+name = "bots"

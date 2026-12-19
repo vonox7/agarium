@@ -1,0 +1,8 @@
+/target
+/dist
+/node_modules
+*.agarium
+best.genome
+evolve-log.csv
+.claude/
+.DS_Store

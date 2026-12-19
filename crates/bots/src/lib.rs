@@ -1,0 +1,179 @@
+//! AI strategies.
+//!
+//! * A **kind** is an algorithm (`field`, `neural`, `wanderer`, `random`) with
+//!   a list of named genes.
+//! * A **spec** is a kind + label + concrete genome. Presets such as
+//!   `hunter`, `farmer` or `coward` are just field-bot genomes.
+//!
+//! To add a new algorithm: implement [`sim::Agent`], give it a gene list, and
+//! register it in [`genes`], [`preset`] and [`make_agent`].
+
+mod field;
+pub mod genome;
+pub mod neural;
+pub mod radar;
+pub mod senses;
+mod wanderer;
+
+pub use field::FieldBot;
+pub use genome::{Gene, Spec};
+pub use neural::NeuralBot;
+pub use radar::RadarBot;
+pub use wanderer::{RandomBot, Wanderer};
+
+use sim::Agent;
+
+pub const KINDS: &[&str] = &["field", "neural", "radar", "wanderer", "random"];
+/// Presets usable by name in rosters.
+pub const PRESETS: &[&str] = &["hunter", "farmer", "coward", "neural", "radar", "wanderer", "random"];
+
+/// Default roster shares for "N bots".
+pub const DEFAULT_MIX: &[(&str, u32)] =
+    &[("hunter", 25), ("farmer", 22), ("coward", 18), ("neural", 12), ("radar", 12), ("wanderer", 6), ("random", 5)];
+
+pub fn genes(kind: &str) -> Option<Vec<Gene>> {
+    Some(match kind {
+        "field" => field::genes(),
+        "neural" => neural::genes(),
+        "radar" => radar::genes(),
+        "wanderer" => wanderer::wanderer_genes(),
+        "random" => wanderer::random_genes(),
+        _ => return None,
+    })
+}
+
+fn defaults(kind: &str) -> Vec<f32> {
+    genes(kind).unwrap_or_default().iter().map(|g| g.default).collect()
+}
+
+pub fn preset(name: &str) -> Option<Spec> {
+    // Old name, kept so earlier rosters and replays still load.
+    let name = if name == "glutton" { "farmer" } else { name };
+    let field = |label: &str, g: [f32; 13]| Spec { kind: "field".into(), label: label.into(), genome: g.to_vec() };
+    //                     food prey threat margin mem  virus wall wmarg hide split smax minp forget
+    Some(match name {
+        "hunter" => field("hunter", [1.0, 3.0, 4.0, 200.0, 0.5, 0.5, 2.0, 200.0, 0.0, 1.0, 4.0, 0.06, 4.0]),
+        "farmer" => field("farmer", [1.5, 0.8, 5.0, 350.0, 0.5, 0.5, 2.0, 200.0, 0.0, 0.0, 1.0, 0.06, 4.0]),
+        "coward" => field("coward", [1.0, 0.3, 10.0, 700.0, 1.0, 0.4, 2.0, 250.0, 6.0, 0.0, 1.0, 0.06, 8.0]),
+        "field" => Spec { kind: "field".into(), label: "field".into(), genome: defaults("field") },
+        "neural" => Spec { kind: "neural".into(), label: "neural".into(), genome: neural::default_genome() },
+        "radar" => Spec { kind: "radar".into(), label: "radar".into(), genome: radar::default_genome() },
+        "wanderer" | "random" => Spec { kind: name.into(), label: name.into(), genome: defaults(name) },
+        _ => return None,
+    })
+}
+
+/// Instantiate a bot. `seed` makes its own randomness reproducible.
+/// Bring a net genome saved before an input was added up to date: each
+/// hidden unit gets a zero weight for every new input (appended at the end
+/// of its row), so the old net behaves exactly as before. Other genomes
+/// are returned unchanged.
+pub fn upgrade_genome(kind: &str, g: Vec<f32>) -> Vec<f32> {
+    let (ni, nh, no) = match kind {
+        "neural" => (neural::NI, neural::NH, neural::NO),
+        "radar" => (radar::NI, radar::NH, radar::NO),
+        _ => return g,
+    };
+    let rest = nh + no * nh + no;
+    if g.len() >= nh * ni + rest || g.len() < rest || (g.len() - rest) % nh != 0 {
+        return g;
+    }
+    let old_ni = (g.len() - rest) / nh;
+    let mut out = Vec::with_capacity(nh * ni + rest);
+    for h in 0..nh {
+        out.extend_from_slice(&g[h * old_ni..(h + 1) * old_ni]);
+        out.resize(out.len() + (ni - old_ni), 0.0);
+    }
+    out.extend_from_slice(&g[nh * old_ni..]);
+    out
+}
+
+pub fn make_agent(spec: &Spec, seed: u64) -> Option<Box<dyn Agent>> {
+    Some(match spec.kind.as_str() {
+        "field" => Box::new(FieldBot::new(&spec.genome, seed)),
+        "neural" => Box::new(NeuralBot::new(&upgrade_genome("neural", spec.genome.clone()))),
+        "radar" => Box::new(RadarBot::new(&upgrade_genome("radar", spec.genome.clone()))),
+        "wanderer" => Box::new(Wanderer::new(&spec.genome, seed)),
+        "random" => Box::new(RandomBot::new(&spec.genome, seed)),
+        _ => return None,
+    })
+}
+
+/// Parse a roster. Either a total ("200", default mix) or comma-separated
+/// entries `name[{gene=v;...}][@genome-file][:count]`, e.g.
+/// `hunter:40, hunter{prey=6;threat=2}:20, neural@best.genome:30, random:10`.
+pub fn parse_roster(spec: &str) -> Result<Vec<Spec>, String> {
+    if let Ok(total) = spec.trim().parse::<u32>() {
+        return Ok(default_roster(total));
+    }
+    let mut out = Vec::new();
+    for item in split_top(spec) {
+        let (body, count) = match item.rsplit_once(':') {
+            Some((b, c)) if !c.contains('}') => (b.trim(), c.trim().parse::<u32>().map_err(|_| format!("bad count in '{item}'"))?),
+            _ => (item.as_str(), 1),
+        };
+        out.extend(std::iter::repeat_n(parse_spec(body)?, count as usize));
+    }
+    Ok(out)
+}
+
+/// One entry without count: `name`, `name{a=1;b=2}`, `@file`, `name@file`.
+pub fn parse_spec(s: &str) -> Result<Spec, String> {
+    let (head, file) = match s.split_once('@') {
+        Some((h, f)) => (h.trim(), Some(f.trim())),
+        None => (s.trim(), None),
+    };
+    let (name, overrides) = match head.split_once('{') {
+        Some((n, rest)) => (n.trim(), Some(rest.trim_end_matches('}'))),
+        None => (head, None),
+    };
+    let mut spec = match file {
+        Some(f) => {
+            let text = std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;
+            let mut sp = Spec::from_text(&text)?;
+            if !name.is_empty() {
+                sp.label = name.to_string();
+            }
+            sp
+        }
+        None => preset(name).ok_or_else(|| format!("unknown strategy '{name}' (presets: {})", PRESETS.join(", ")))?,
+    };
+    if let Some(o) = overrides {
+        spec = spec.with_overrides(o)?;
+        spec.label = format!("{}{{{}}}", spec.label, o);
+    }
+    Ok(spec)
+}
+
+fn split_top(s: &str) -> Vec<String> {
+    let (mut out, mut cur, mut depth) = (Vec::new(), String::new(), 0);
+    for c in s.chars() {
+        match c {
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            ',' if depth == 0 => {
+                if !cur.trim().is_empty() {
+                    out.push(cur.trim().to_string());
+                }
+                cur.clear();
+                continue;
+            }
+            _ => {}
+        }
+        cur.push(c);
+    }
+    if !cur.trim().is_empty() {
+        out.push(cur.trim().to_string());
+    }
+    out
+}
+
+pub fn default_roster(total: u32) -> Vec<Spec> {
+    let sum: u32 = DEFAULT_MIX.iter().map(|m| m.1).sum();
+    let mut out: Vec<Spec> = Vec::with_capacity(total as usize);
+    for (i, (name, share)) in DEFAULT_MIX.iter().enumerate() {
+        let n = if i + 1 == DEFAULT_MIX.len() { total - out.len() as u32 } else { total * share / sum };
+        out.extend(std::iter::repeat_n(preset(name).unwrap(), n as usize));
+    }
+    out
+}
