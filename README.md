@@ -74,14 +74,20 @@ Rosters (custom game): `"200"` (default mix) or `"hunter:40, hunter{prey=6;threa
 The **Training lab** (start screen → *Train a bot*) runs an evolution strategy. A game can't be differentiated,
 so there is no backpropagation; the gradient is *estimated* from games instead:
 
-* **A generation**: the current bot, 12 pairs of small opposite changes to it (+e / −e; 24 pairs for the nets)
+* **A generation**: the current bot, 12 pairs of small opposite changes to it (+e / −e; 24 pairs for neural)
   and the unchanged starting bot all play the same games, a few copies each among fixed opponents, one game per
   worker.
 * **Score**: time alive, leaderboard place (top-heavy: 1st counts 1, 2nd ½, 3rd ⅓…) and size (share of the
   leader's mass), each divided by the opponents' average and mixed by adjustable weights.
 * **Update**: both halves of a pair played the very same games, so their difference cancels most of the luck.
   The differences (as ranks) weighted by their directions give the gradient estimate; Adam steps the bot along
-  it. Genes are scaled to 0..1 by their ranges.
+  it. Genes are scaled to 0..1 by their ranges. The ranks are taken per score part within each game: the place
+  part is extremely heavy-tailed (one game's sd is ~2.3× its mean, vs 0.01 for time alive), so by raw value a
+  single lucky game would decide.
+* **Radar** searches 16 symmetric directions (per channel: steering strength and angle; the split unit) instead
+  of 332 single weights, which mostly break its rotational structure and made it drift worse. Its starting weights
+  are small enough that the steering units stay out of tanh saturation (saturated, the direction snapped to 8
+  compass points and weight changes did nothing); that alone made the built-in radar ~8% better.
 * **Open-ended**: no run size; it trains until paused and continues any time, also after a reload (the run is
   saved in the browser after every generation).
 * The chart shows the current bot relative to the starting bot (1.0× by definition), with a 5-generation trend
@@ -93,7 +99,8 @@ so there is no backpropagation; the gradient is *estimated* from games instead:
 better (≥ +3% and more than 2.5 standard errors above 1.0), *Propose as the new built-in* opens GitHub with a new
 file `crates/bots/presets/<name>/<date>-x<score>.genome` ready to commit as a pull request. `build.rs` embeds the
 newest file per folder as that built-in's genome. With 40 generations in a quick check, hunter reached about
-1.3× and neural 1.1× the built-in; radar's 332 weights haven't improved yet at browser scale.
+1.25–1.3× and neural 1.1× the built-in. Radar does not get worse any more but hasn't measurably improved either:
+its trial changes move the score by a few percent, which game luck still drowns out.
 
 The lab has three tabs:
 

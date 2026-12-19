@@ -101,6 +101,12 @@ pub struct Settings {
     /// Size of the trial changes and of the update steps, in 0..1 gene units.
     pub sigma: f32,
     pub lr: f32,
+    /// Genes tried per generation (0 = all).
+    pub block: usize,
+    /// Search along the algorithm's own directions (radar), not single genes.
+    pub basis: bool,
+    /// Rank candidates within each game before averaging (robust to lucky games).
+    pub game_ranks: bool,
     pub weights: [f64; 3],
     /// The text this was parsed from (saved with the run).
     pub text: String,
@@ -117,8 +123,7 @@ impl Settings {
             kv.get(k).map_or(Ok(d), |v| v.parse().map_err(|_| format!("bad value for {k}: '{v}'")))
         }
         let base = bots::parse_spec(kv.get("from").map_or("neural", |s| s.as_str()))?;
-        let nets = base.kind == "neural" || base.kind == "radar";
-        let minutes: f64 = get(&kv, "minutes", 2.0)?;
+                let minutes: f64 = get(&kv, "minutes", 2.0)?;
         let w = |k: &str| get(&kv, k, 1.0f64);
         Ok(Settings {
             // Center + `pairs` pairs of opposite trial changes.
@@ -129,8 +134,13 @@ impl Settings {
             ticks: (minutes * 60.0 * Config::default().tick_rate as f64).clamp(250.0, 25.0 * 3600.0) as u32,
             seed: get(&kv, "seed", 1)?,
             opponents: kv.get("opponents").cloned().unwrap_or_else(|| "hunter:30,farmer:30,coward:20,neural:10,random:10".into()),
-            sigma: get(&kv, "sigma", if nets { 0.015 } else { 0.05 })?,
-            lr: get(&kv, "lr", if nets { 0.004 } else { 0.015 })?,
+            // Neural searches all its weights (small steps); radar and field
+            // bots a handful of directions.
+            sigma: get(&kv, "sigma", if base.kind == "neural" { 0.015 } else { 0.05 })?,
+            lr: get(&kv, "lr", if base.kind == "neural" { 0.004 } else if base.kind == "radar" { 0.02 } else { 0.015 })?,
+            block: get(&kv, "block", 0usize)?,
+            basis: get(&kv, "basis", 1u8)? != 0,
+            game_ranks: get(&kv, "game_ranks", 1u8)? != 0,
             weights: [w("w_alive")?, w("w_place")?, w("w_size")?],
             text: text.to_string(),
             base,
@@ -297,6 +307,8 @@ pub struct Trainer {
     v: Vec<f32>,
     results: Vec<Option<Vec<Score>>>,
     pub history: Vec<GenStats>,
+    /// Search directions (unit length, 0..1 units), if not every gene alone.
+    basis: Option<Vec<Vec<f32>>>,
 }
 
 const B1: f32 = 0.9;
@@ -310,7 +322,16 @@ impl Trainer {
         }
         bots::parse_roster(&s.opponents)?;
         let n = genes.len();
-        let mut t = Trainer { theta: Vec::new(), m: vec![0.0; n], v: vec![0.0; n], results: vec![None; s.games], generation: 0, history: Vec::new(), genes, s };
+        let basis = if s.basis { bots::search_basis(&s.base.kind) } else { None }.map(|b| {
+            b.into_iter()
+                .map(|d| {
+                    let d: Vec<f32> = d.iter().zip(&genes).map(|(x, ge)| x / (ge.max - ge.min).max(1e-9)).collect();
+                    let len = d.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-9);
+                    d.into_iter().map(|x| x / len).collect()
+                })
+                .collect()
+        });
+        let mut t = Trainer { theta: Vec::new(), m: vec![0.0; n], v: vec![0.0; n], results: vec![None; s.games], generation: 0, history: Vec::new(), genes, s, basis };
         t.theta = t.scale(&t.s.base.genome);
         Ok(t)
     }
@@ -330,18 +351,56 @@ impl Trainer {
     /// need not be stored to replay or resume.
     fn noise(&self, g: u32) -> Vec<Vec<f32>> {
         let mut rng = Rng::new(self.s.seed ^ (g as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let mut normal = move || {
+            // Box-Muller.
+            let (a, b) = (rng.f32().max(1e-7), rng.f32());
+            (-2.0 * a.ln()).sqrt() * (std::f32::consts::TAU * b).cos()
+        };
+        let n = self.genes.len();
         let pairs = (self.s.pop - 1) / 2;
+        if let Some(basis) = &self.basis {
+            return (0..pairs)
+                .map(|_| {
+                    let mut e = vec![0.0f32; n];
+                    for d in basis {
+                        let z = normal();
+                        for (x, b) in e.iter_mut().zip(d) {
+                            *x += z * b;
+                        }
+                    }
+                    e
+                })
+                .collect();
+        }
+        let block = self.block(g);
         (0..pairs)
             .map(|_| {
-                (0..self.genes.len())
-                    .map(|_| {
-                        // Box-Muller.
-                        let (a, b) = (rng.f32().max(1e-7), rng.f32());
-                        (-2.0 * a.ln()).sqrt() * (std::f32::consts::TAU * b).cos()
-                    })
-                    .collect()
+                let mut e = vec![0.0f32; n];
+                for &j in &block {
+                    e[j] = normal();
+                }
+                e
             })
             .collect()
+    }
+
+    /// The genes generation `g` tries changes to: all of them, or (`block`
+    /// set, for the nets) a random handful. Hundreds of weights at once give
+    /// each game almost no signal per weight; a handful per generation does.
+    fn block(&self, g: u32) -> Vec<usize> {
+        let n = self.genes.len();
+        if self.s.block == 0 || self.s.block >= n {
+            return (0..n).collect();
+        }
+        let mut rng = Rng::new(self.s.seed.wrapping_add(0xB10C) ^ (g as u64 + 1).wrapping_mul(0xD1B5_4A32_D192_ED03));
+        let mut idx: Vec<usize> = (0..n).collect();
+        for i in 0..self.s.block {
+            let j = i + (rng.f32() * (n - i) as f32) as usize % (n - i);
+            idx.swap(i, j);
+        }
+        let mut b = idx[..self.s.block].to_vec();
+        b.sort_unstable();
+        b
     }
 
     /// Candidates of generation `g` (center, then +e/-e pairs), as genomes.
@@ -398,13 +457,37 @@ impl Trainer {
             }
         }
         let fit: Vec<f64> = avg[..n].iter().map(|s| s.total(w)).collect();
-        // Centered ranks of the trial changes (index 1..n): -0.5 (worst) .. +0.5 (best).
         let trials: Vec<usize> = (1..n).collect();
-        let mut order = trials.clone();
-        order.sort_by(|&a, &b| fit[a].total_cmp(&fit[b]));
+        // Centered ranks of the trial changes (index 1..n): -0.5 (worst) .. +0.5 (best).
+        let centered = |v: &dyn Fn(usize) -> f64| {
+            let mut order = trials.clone();
+            order.sort_by(|&a, &b| v(a).total_cmp(&v(b)));
+            let mut r = vec![0.0f32; n];
+            for (k, &i) in order.iter().enumerate() {
+                r[i] = k as f32 / (trials.len() - 1).max(1) as f32 - 0.5;
+            }
+            r
+        };
+        // For the direction, each score part is ranked within each game, then
+        // mixed by the weights: the place part swings wildly (a few seconds
+        // at 1st count as much as minutes at 20th), so by its raw value one
+        // lucky game would decide; by rank it is one vote among many.
         let mut rank = vec![0.0f32; n];
-        for (r, &i) in order.iter().enumerate() {
-            rank[i] = r as f32 / (trials.len() - 1).max(1) as f32 - 0.5;
+        if self.s.game_ranks {
+            let wsum: f64 = w.iter().sum::<f64>().max(1e-9);
+            for g in games.iter().flatten() {
+                for k in 0..3 {
+                    if w[k] <= 0.0 {
+                        continue;
+                    }
+                    let r = centered(&|i| g[i].rel[k]);
+                    for (a, b) in rank.iter_mut().zip(&r) {
+                        *a += b * (w[k] / wsum) as f32 / self.s.games as f32;
+                    }
+                }
+            }
+        } else {
+            rank = centered(&|i| fit[i]);
         }
         // Gradient estimate: sum over pairs of (rank(+e) - rank(-e)) * e.
         let eps = self.noise(self.generation);
@@ -416,15 +499,33 @@ impl Trainer {
                 *g += d * x / (k * self.s.sigma);
             }
         }
-        // Adam (ascent).
-        let t = self.generation as i32 + 1;
-        let (c1, c2) = (1.0 - B1.powi(t), 1.0 - B2.powi(t));
         let old = self.theta.clone();
-        for j in 0..grad.len() {
-            self.m[j] = B1 * self.m[j] + (1.0 - B1) * grad[j];
-            self.v[j] = B2 * self.v[j] + (1.0 - B2) * grad[j] * grad[j];
-            let step = self.s.lr * (self.m[j] / c1) / ((self.v[j] / c2).sqrt() + 1e-8);
-            self.theta[j] = (self.theta[j] + step).clamp(0.0, 1.0);
+        let dims = match &self.basis {
+            Some(b) => b.len(),
+            None if self.s.block > 0 && self.s.block < self.genes.len() => self.s.block,
+            None => 0,
+        };
+        if dims > 0 {
+            // A few directions: momentum, then a step of fixed length (lr per
+            // direction), so it stays within the directions searched.
+            for (m, g) in self.m.iter_mut().zip(&grad) {
+                *m = 0.8 * *m + 0.2 * g;
+            }
+            let len = self.m.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-9);
+            let k = self.s.lr * (dims as f32).sqrt() / len;
+            for (t, m) in self.theta.iter_mut().zip(&self.m) {
+                *t = (*t + k * m).clamp(0.0, 1.0);
+            }
+        } else {
+            // Adam (ascent).
+            let t = self.generation as i32 + 1;
+            let (c1, c2) = (1.0 - B1.powi(t), 1.0 - B2.powi(t));
+            for j in 0..grad.len() {
+                self.m[j] = B1 * self.m[j] + (1.0 - B1) * grad[j];
+                self.v[j] = B2 * self.v[j] + (1.0 - B2) * grad[j] * grad[j];
+                let step = self.s.lr * (self.m[j] / c1) / ((self.v[j] / c2).sqrt() + 1e-8);
+                self.theta[j] = (self.theta[j] + step).clamp(0.0, 1.0);
+            }
         }
         let step = (old.iter().zip(&self.theta).map(|(a, b)| ((a - b) as f64).powi(2)).sum::<f64>() / old.len().max(1) as f64).sqrt();
 
@@ -515,12 +616,11 @@ impl Trainer {
                         // Settings fell back to another algorithm: redo its defaults.
                         let mut st = tr.s.clone();
                         st.base = Spec { kind: kind.into(), label: label.into(), genome: f32s(g)? };
-                        let nets = kind == "neural" || kind == "radar";
                         if !st.text.contains("sigma") {
-                            st.sigma = if nets { 0.015 } else { 0.05 };
+                            st.sigma = if kind == "neural" { 0.015 } else { 0.05 };
                         }
                         if !st.text.contains("lr") {
-                            st.lr = if nets { 0.004 } else { 0.015 };
+                            st.lr = if kind == "neural" { 0.004 } else if kind == "radar" { 0.02 } else { 0.015 };
                         }
                         *tr = Trainer::new(st)?;
                     } else {
@@ -713,3 +813,4 @@ pub fn compare_to_text(r: &[(String, u32, Score)]) -> String {
     }
     o
 }
+

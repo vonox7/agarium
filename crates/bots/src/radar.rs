@@ -44,7 +44,10 @@ pub fn genes() -> Vec<Gene> {
 /// hidden 2 fires on a clean split shot. Hidden 3..7 start silent.
 pub fn default_genome() -> Vec<f32> {
     let mut g = vec![0.0; N_GENES];
-    let weights = [0.5f32, -2.0, 1.0, -1.2]; // food, threat, prey, obstacle
+    // Small enough that the steering units stay in tanh's linear range:
+    // larger weights saturate them, the direction snaps to 8 compass points
+    // and changing a weight changes nothing (untrainable).
+    let weights = [0.075f32, -0.3, 0.15, -0.18]; // food, threat, prey, obstacle
     for s in 0..SECTORS {
         let (sin, cos) = sector_angle(s).sin_cos();
         for (c, w) in weights.iter().enumerate() {
@@ -60,7 +63,50 @@ pub fn default_genome() -> Vec<f32> {
     g[w2 + NH + 1] = 2.5;
     g[w2 + 2 * NH + 2] = 3.0;
     g[w2 + NO * NH + 2] = -0.5;
+    g[w2 + NO * NH + 3] = -1.0; // eject off, but not on the edge
     g
+}
+
+/// Directions for training to search along (in gene units): changes that
+/// keep the net's symmetry. Steering is the same rule in every direction, so
+/// random changes to single weights mostly break it; these change how
+/// strongly each channel steers, at what angle (go around instead of straight
+/// toward / away), and the split unit. 16 directions instead of 332 weights.
+pub fn search_basis() -> Vec<Vec<f32>> {
+    let mut out = Vec::new();
+    for c in 0..CHANNELS.len() {
+        for rot in [false, true] {
+            let mut d = vec![0.0f32; N_GENES];
+            for s in 0..SECTORS {
+                let (sin, cos) = sector_angle(s).sin_cos();
+                // Strength: (cos, sin); angle: (-sin, cos).
+                let (dx, dy) = if rot { (-sin, cos) } else { (cos, sin) };
+                d[idx(s, c)] = dx;
+                d[NI + idx(s, c)] = dy;
+            }
+            out.push(d);
+        }
+    }
+    let one = |i: usize| {
+        let mut d = vec![0.0f32; N_GENES];
+        d[i] = 1.0;
+        d
+    };
+    let (b1, w2) = (NH * NI, NH * NI + NH);
+    let b2 = w2 + NO * NH;
+    for k in 0..GLOBALS.len() {
+        out.push(one(2 * NI + SECTORS * CHANNELS.len() + k)); // split unit <- globals
+    }
+    out.push(one(b1 + 2)); // split unit bias
+    out.push(one(b2 + 2)); // split output bias
+    // Steering gain: both outputs together.
+    let mut d = vec![0.0f32; N_GENES];
+    d[w2] = 1.0;
+    d[w2 + NH + 1] = 1.0;
+    out.push(d);
+    // Same for the steering units' biases is not symmetric; skip. Eject threshold:
+    out.push(one(b2 + 3));
+    out
 }
 
 pub struct RadarBot {

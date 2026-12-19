@@ -172,11 +172,16 @@ function renderFrom(): void {
   syncForm();
 }
 
+function kindOf(name: string): string {
+  return BUILTIN.includes(name) ? (name === 'neural' || name === 'radar' ? name : 'field') : (strategies().find((m) => m.name === name)?.kind ?? 'field');
+}
+
 function settingsText(): string {
   return [
     `from = ${prefs.from}`,
-    // Nets have hundreds of weights: more pairs for a usable direction estimate.
-    `pairs = ${prefs.from === 'neural' || prefs.from === 'radar' || strategies().find((m) => m.name === prefs.from && m.kind !== 'field') ? PAIRS * 2 : PAIRS}`,
+    // Neural searches all its 112 weights: more pairs for a usable direction
+    // estimate. Radar searches 16 symmetric directions, like a field bot.
+    `pairs = ${kindOf(prefs.from) === 'neural' ? PAIRS * 2 : PAIRS}`,
     `games = ${Math.max(4, Math.min(12, prefs.workers))}`,
     `copies = ${COPIES}`,
     `minutes = ${MINUTES}`,

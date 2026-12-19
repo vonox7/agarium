@@ -69,6 +69,12 @@ fn defaults(kind: &str) -> Vec<f32> {
 
 include!(concat!(env!("OUT_DIR"), "/tuned.rs"));
 
+/// Directions training searches along for this kind, if not every gene on
+/// its own (see `radar::search_basis`).
+pub fn search_basis(kind: &str) -> Option<Vec<Vec<f32>>> {
+    (kind == "radar").then(radar::search_basis)
+}
+
 /// A strategy by name: tuned built-in (presets/ folder), hand-made built-in,
 /// or one of the user's.
 pub fn preset(name: &str) -> Option<Spec> {
