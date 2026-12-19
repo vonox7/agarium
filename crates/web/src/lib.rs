@@ -8,7 +8,7 @@
 //! GPU upload straight from a view into wasm memory.
 
 use replay::analysis::json_string;
-use replay::{Analyzer, Match, Recorder, ReplayData, ReplaySim};
+use replay::{train, Analyzer, Match, Recorder, ReplayData, ReplaySim};
 use sim::{Action, Agent, Config, Kind, V2, World, hsv};
 use std::cell::RefCell;
 use std::fmt::Write;
@@ -160,6 +160,11 @@ const PELLET_PALETTE: [u32; 12] = [
 ];
 
 /// One clear, mid-bright hue per algorithm (white labels stay readable on all).
+/// A training candidate's label: "g<generation>·#<n>".
+fn is_candidate(s: &str) -> bool {
+    s.strip_prefix('g').and_then(|r| r.split_once("·#")).is_some_and(|(a, b)| a.parse::<u32>().is_ok() && b.parse::<u32>().is_ok())
+}
+
 fn strategy_color(s: &str) -> u32 {
     match s {
         "human" => rgb(0xffc83d),
@@ -170,6 +175,9 @@ fn strategy_color(s: &str) -> u32 {
         "radar" => rgb(0xe8559e),
         "field" => rgb(0x2fbfae),
         "random" => rgb(0x737d92),
+        // Training games: candidates ("g12·#3") and the unchanged starting bot.
+        "start" => rgb(0xe6ecf8),
+        other if is_candidate(other) => rgb(0xb4f03c),
         other => {
             let h = other.bytes().fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
             hsv((h % 1000) as f32 / 1000.0, 0.6, 0.85)
@@ -1038,4 +1046,104 @@ pub extern "C" fn brain() -> usize {
 #[unsafe(no_mangle)]
 pub extern "C" fn minimap() -> usize {
     with(|a| a.minimap())
+}
+
+// ---- training (see replay::train) ---------------------------------------
+//
+// Workers call `arena_run` / `arena_record` / `record_match` on their own
+// wasm instance; the page's instance holds the `Trainer`.
+
+thread_local! {
+    static TRAINER: RefCell<Option<train::Trainer>> = const { RefCell::new(None) };
+}
+
+fn input_text(a: &mut App) -> String {
+    String::from_utf8_lossy(&std::mem::take(&mut a.inbuf)).into_owned()
+}
+
+/// Worker: plays the job in `in_buf`; scores (text) in out. Returns length, or -(error length).
+#[unsafe(no_mangle)]
+pub extern "C" fn arena_run() -> i32 {
+    with(|a| {
+        let text = input_text(a);
+        match train::Job::parse(&text).and_then(|j| j.run()) {
+            Ok(s) => a.put(train::scores_to_text(&s)) as i32,
+            Err(e) => -(a.put(e) as i32),
+        }
+    })
+}
+
+/// Worker: replays the job in `in_buf` with recording; replay bytes in out.
+#[unsafe(no_mangle)]
+pub extern "C" fn arena_record() -> i32 {
+    with(|a| {
+        let text = input_text(a);
+        match train::Job::parse(&text).and_then(|j| j.record()) {
+            Ok(b) => {
+                a.out = b;
+                a.out.len() as i32
+            }
+            Err(e) => -(a.put(e) as i32),
+        }
+    })
+}
+
+/// Worker: records a plain bot match (default mix); replay bytes in out.
+#[unsafe(no_mangle)]
+pub extern "C" fn record_match(seed: u32, minutes: f32, bots_n: u32) -> usize {
+    with(|a| {
+        a.out = train::record_match(seed as u64, minutes as f64, bots_n);
+        a.out.len()
+    })
+}
+
+/// Page: new training run from the settings in `in_buf`. 1, or -(error length).
+#[unsafe(no_mangle)]
+pub extern "C" fn train_new() -> i32 {
+    with(|a| {
+        let text = input_text(a);
+        match train::Settings::parse(&text).and_then(train::Trainer::new) {
+            Ok(t) => {
+                TRAINER.with(|tr| *tr.borrow_mut() = Some(t));
+                1
+            }
+            Err(e) => -(a.put(e) as i32),
+        }
+    })
+}
+
+/// Page: job text for game `game` of generation `gen` into out; 0 if none.
+#[unsafe(no_mangle)]
+pub extern "C" fn train_job(g: u32, game: u32) -> usize {
+    let job = TRAINER.with(|t| t.borrow().as_ref().and_then(|t| t.job(g, game as usize)).map(|j| j.to_text()));
+    with(|a| job.map_or(0, |j| a.put(j)))
+}
+
+/// Page: scores (text in `in_buf`) for game `game` of the current generation.
+/// 1 = that finished the generation, 0 = more games pending, negative = error.
+#[unsafe(no_mangle)]
+pub extern "C" fn train_submit(game: u32) -> i32 {
+    with(|a| {
+        let text = input_text(a);
+        let r = train::scores_from_text(&text)
+            .and_then(|s| TRAINER.with(|t| t.borrow_mut().as_mut().ok_or("no training".to_string())?.submit(game as usize, s)));
+        match r {
+            Ok(done) => done as i32,
+            Err(e) => -(a.put(e) as i32),
+        }
+    })
+}
+
+/// Page: the whole training state as JSON (see `Trainer::json`).
+#[unsafe(no_mangle)]
+pub extern "C" fn train_state() -> usize {
+    let j = TRAINER.with(|t| t.borrow().as_ref().map_or("null".to_string(), |t| t.json()));
+    with(|a| a.put(j))
+}
+
+/// Page: the champion as a genome file.
+#[unsafe(no_mangle)]
+pub extern "C" fn train_champion() -> usize {
+    let j = TRAINER.with(|t| t.borrow().as_ref().map_or(String::new(), |t| t.champion_spec().to_text()));
+    with(|a| a.put(j))
 }

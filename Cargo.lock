@@ -16,15 +16,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "agarium-cli"
-version = "0.1.0"
-dependencies = [
- "agarium-bots",
- "agarium-replay",
- "agarium-sim",
-]
-
-[[package]]
 name = "agarium-replay"
 version = "0.1.0"
 dependencies = [

@@ -46,6 +46,54 @@ export interface AgariumExports {
   /** Bot replay at its end: continue live with 10 lives each. 1 = ok, negative = -(error length). */
   extend_live(): number;
   stop(): void;
+  // ---- training (workers) ----
+  /** Job text in in_buf; scores text in out. Length, or -(error length). */
+  arena_run(): number;
+  /** Job text in in_buf; replay bytes in out. */
+  arena_record(): number;
+  /** A plain bot match recording; replay bytes in out. */
+  record_match(seed: number, minutes: number, bots: number): number;
+  // ---- training (page) ----
+  /** Settings text in in_buf. 1 = ok, negative = -(error length). */
+  train_new(): number;
+  /** Job text for (generation, game) in out; 0 = none. */
+  train_job(gen: number, game: number): number;
+  /** Scores text in in_buf. 1 = generation finished, 0 = more pending, negative = error. */
+  train_submit(game: number): number;
+  train_state(): number;
+  train_champion(): number;
+}
+
+/** [alive, place, size] relative to the opponents' average, then the same raw. */
+export type Score6 = [number, number, number, number, number, number];
+
+export interface TrainGen {
+  best: Score6;
+  mean: Score6;
+  worst: Score6;
+  start: Score6;
+  /** Fitness totals: best, mean, worst, start, champion (mean over its generations). */
+  t: [number, number, number, number, number];
+  evals: number;
+  champ: number[];
+  popMean: number[];
+  totals: number[];
+}
+
+export interface TrainState {
+  gen: number;
+  gens: number;
+  pop: number;
+  games: number;
+  copies: number;
+  ticks: number;
+  kind: string;
+  label: string;
+  weights: [number, number, number];
+  /** [name, min, max, default] */
+  genes: [string, number, number, number][];
+  start: number[];
+  history: TrainGen[];
 }
 
 export interface PlayerMeta {

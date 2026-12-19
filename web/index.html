@@ -95,7 +95,8 @@
     </div>
     <div class="paths">
       <button id="btnSample" class="path"><b>Watch a bot match</b><span>4 minutes, bots only. See how each strategy thinks, then compare them in charts.</span></button>
-      <label class="path button"><b>Open a replay</b><span>A .agarium file from a game or from <code>agarium run</code>. Or drop it anywhere.</span><input type="file" id="file" accept=".agarium" hidden></label>
+      <button id="btnLab" class="path"><b>Train a bot</b><span id="labCard">Evolve a strategy with a genetic search, right here in the browser.</span></button>
+      <label class="path button"><b>Open a replay</b><span>A saved .agarium file. Or drop it anywhere.</span><input type="file" id="file" accept=".agarium" hidden></label>
     </div>
     <details id="custom">
       <summary>Custom game <span class="hint">opponents, seed, bot speed</span></summary>
@@ -114,7 +115,7 @@
       </div>
     </details>
     <p id="menuErr" class="err"></p>
-    <footer><a href="https://github.com/vonox7/agarium" target="_blank" rel="noopener">Source on GitHub</a> · train your own bots with the <code>agarium</code> CLI</footer>
+    <footer><a href="https://github.com/vonox7/agarium" target="_blank" rel="noopener">Source on GitHub</a> · everything runs in your browser</footer>
   </div>
 </div>
 
@@ -123,6 +124,49 @@
     <h2>Analyzing replay…</h2>
     <div class="bar"><div id="loadBar"></div></div>
     <p id="loadText" class="hint"></p>
+  </div>
+</div>
+
+<div id="lab" class="modal hidden">
+  <div class="card wide lab">
+    <button id="btnCloseLab" class="close">✕</button>
+    <h2>Training lab</h2>
+    <p class="sub">Evolution in a browser tab: a population of slightly different bots plays real games, the best ones get copied with small random changes, again and again.</p>
+    <div class="labgrid">
+      <aside>
+        <h3>What to train</h3>
+        <div id="labFrom" class="seg wrap" data-tip="**Starting bot**&#10;Training starts from this strategy's settings and changes them.&#10;Field bots have 14 settings; the nets have 112 and 332 weights."></div>
+        <h3>What counts as good</h3>
+        <div id="labWeights" class="weights"></div>
+        <h3>Run size</h3>
+        <div id="labSize" class="seg"><button data-size="quick">Quick</button><button data-size="normal">Normal</button><button data-size="long">Long</button></div>
+        <p id="labSizeHint" class="hint"></p>
+        <h3>Cores</h3>
+        <label class="workers" data-tip="**Workers**&#10;Each one runs a whole game on its own CPU core.&#10;More = faster, but the computer gets busier."><input type="range" id="labWorkers" min="1" max="8"><span id="labWorkersN"></span></label>
+        <div class="labbtns">
+          <button id="labStart" class="primary">Start training</button>
+          <button id="labReset" data-tip="**Reset**&#10;Throw this run away and pick new settings.">Reset</button>
+        </div>
+        <p id="labStatus" class="hint"></p>
+        <button id="labDownload" data-tip="**Download the champion**&#10;Its settings as a .genome text file.">Download champion</button>
+        <details class="how">
+          <summary>How does training work?</summary>
+          <p><b>A generation</b>: every candidate plays several games at once (each in its own worker), as a few copies among fixed opponents. The unchanged starting bot plays along as a yardstick.</p>
+          <p><b>Score</b>: time alive, leaderboard place (1st counts 1, 2nd ½, 3rd ⅓…) and size, each compared with the average opponent and mixed by your weights. 1.0 = as good as an average opponent.</p>
+          <p><b>Next generation</b>: the best sixth survives unchanged; the rest are children of two good parents, mixing their settings, with a few settings nudged at random (mutation).</p>
+          <p><b>Noise</b>: one game is luck as much as skill; the dots show every candidate's score. So the <b>champion</b> is the one with the best average over at least two generations, not the luckiest.</p>
+        </details>
+      </aside>
+      <main>
+        <h3>Score per generation</h3>
+        <canvas id="labChart"></canvas>
+        <div class="legend"><span><i style="background:#ffd24f"></i>champion</span><span><i style="background:#6ee7ff"></i>best this generation</span><span><i style="background:#8f9cff"></i>average</span><span><i class="dash"></i>starting bot</span><span><i class="dotk"></i>each candidate</span></div>
+        <div id="labGen"></div>
+        <h3>Settings of the champion</h3>
+        <canvas id="labGenes"></canvas>
+        <p id="labGenesHint" class="hint"></p>
+      </main>
+    </div>
   </div>
 </div>
 

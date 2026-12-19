@@ -1,4 +1,6 @@
 import { Renderer } from './gl';
+import { initLab, openLab } from './lab';
+import { Pool } from './pool';
 import { renderReport } from './report';
 import { cellArrow, drawBrain, drawBrainOnCell, worldTips } from './brain';
 import { algorithmTip, botType, hideTip, initTips, showTip, strategyTip, tipAt } from './tips';
@@ -34,6 +36,8 @@ let players: PlayerMeta[] = [];
 let hud: Hud | null = null;
 let dpr = 1, vw = 0, vh = 0;
 let paused = false;
+/** Simulation workers: training games and on-demand recordings. */
+const pool = new Pool(Math.max(1, Pool.cores() - 1));
 
 async function boot(): Promise<void> {
   initTips();
@@ -53,6 +57,7 @@ async function boot(): Promise<void> {
   const saved = localStorage.getItem('roster');
   if (saved) $<HTMLInputElement>('#roster').value = saved;
   bindUi();
+  initLab({ W, pool, openReplay, status: (t) => { $('#labCard').textContent = t || 'Evolve a strategy with a genetic search, right here in the browser.'; } });
   startDemo();
   showMenu();
   requestAnimationFrame(loop);
@@ -114,6 +119,8 @@ function extendLive(): void {
 const canWatch = (): boolean => mode === 'replay' || mode === 'demo' || (mode === 'play' && spectating);
 
 /** Color key for "color by strategy". */
+const isCandidate = (s: string): boolean => /^g\d+·#\d+$/.test(s);
+
 function renderStrategyLegend(): void {
   const el = $('#slegend');
   if (mode === 'idle' || mode === 'demo') { el.classList.add('hidden'); return; }
@@ -123,13 +130,18 @@ function renderStrategyLegend(): void {
     if (p.human) continue;
     const g = algos.get(p.kind) ?? new Map<string, [number, number]>();
     algos.set(p.kind, g);
-    const e = g.get(p.strategy);
-    if (e) e[1]++; else g.set(p.strategy, [p.scolor, 1]);
+    // Training games: all candidates share one entry.
+    const key = isCandidate(p.strategy) ? 'candidates' : p.strategy;
+    const e = g.get(key);
+    if (e) e[1]++; else g.set(key, [p.scolor, 1]);
   }
   el.innerHTML = [...algos].map(([algo, strats]) => {
     const items = [...strats].map(([s, [c, n]]) => {
       const label = s === algo ? (strats.size > 1 ? 'default' : '') : s;
-      return `<span data-tip="${esc(`${strategyTip(s, algo)}\n\n**${n}** in this game`)}">${dot(c)}${esc(label)}${label ? ' ' : ''}<i>${n}</i></span>`;
+      const tip = s === 'candidates' ? '**Training candidates**\nThis generation’s variants, a few copies each.\nNamed g<generation>·#<number>.'
+        : s === 'start' ? '**Starting bot**\nThe unchanged strategy training started from: the yardstick.'
+        : strategyTip(s, algo);
+      return `<span data-tip="${esc(`${tip}\n\n**${n}** in this game`)}">${dot(c)}${esc(label)}${label ? ' ' : ''}<i>${n}</i></span>`;
     }).join('');
     return `<div class="lg-algo"><b data-tip="${esc(algorithmTip(algo))}">${esc(algo)}</b><span>${items}</span></div>`;
   }).join('');
@@ -171,10 +183,26 @@ async function openReplay(bytes: Uint8Array): Promise<void> {
   await analyze();
 }
 
+/** A fresh 4-minute bot match, simulated in a worker (about 2 s). */
 async function openSample(): Promise<void> {
-  const res = await fetch('sample.agarium');
-  if (!res.ok) return showMenu('No sample replay is bundled with this build.');
-  await openReplay(new Uint8Array(await res.arrayBuffer()));
+  $('#menu').classList.add('hidden');
+  $('#loading').classList.remove('hidden');
+  $('#loading h2').textContent = 'Simulating a bot match…';
+  $('#loadText').textContent = '4 minutes of 200 bots, as fast as this computer can.';
+  const bar = $('#loadBar');
+  const t0 = performance.now();
+  const tick = setInterval(() => { bar.style.width = `${Math.min(95, ((performance.now() - t0) / 2500) * 100)}%`; }, 50);
+  try {
+    const r = await pool.run({ type: 'match', seed: Math.floor(Math.random() * 1e9), minutes: 4, bots: 200 });
+    $('#loading h2').textContent = 'Analyzing replay…';
+    await openReplay(r.bytes!);
+  } catch (e) {
+    $('#loading').classList.add('hidden');
+    showMenu(e instanceof Error ? e.message : String(e));
+  } finally {
+    clearInterval(tick);
+    $('#loading h2').textContent = 'Analyzing replay…';
+  }
 }
 
 /** Re-simulates the whole replay in chunks (keyframes + statistics) with a progress bar. */
@@ -328,7 +356,7 @@ function bindUi(): void {
   for (const b of document.querySelectorAll<HTMLElement>('#presets [data-algo]')) {
     const a = b.dataset.algo!;
     b.dataset.tip = a === 'field' ? `${algorithmTip('field')}\nEach button adds 20 bots with that strategy.`
-      : a === 'neural' ? '**Algorithms:** {neural} and {radar}\nTwo small neural nets, with default weights.\nEvolve better weights with `agarium evolve`.'
+      : a === 'neural' ? '**Algorithms:** {neural} and {radar}\nTwo small neural nets, with default weights.\nTrain better weights in the **Training lab**.'
       : '**Baseline**\n{random}: moves at random. Any real strategy must beat it.';
   }
   for (const b of document.querySelectorAll<HTMLElement>('#presets [data-p]')) {
@@ -346,6 +374,8 @@ function bindUi(): void {
   $('#btnHelp').onclick = () => $('#legend').classList.toggle('hidden');
   $('#btnCloseLegend').onclick = () => $('#legend').classList.add('hidden');
   $('#btnSample').onclick = () => void openSample();
+  $('#btnLab').onclick = () => { $('#menu').classList.add('hidden'); openLab(); };
+  $('#btnCloseLab').onclick = closeModals;
   $('#btnResume').onclick = closeModals;
   $('#btnMenu').onclick = () => showMenu();
   $('#btnReport').onclick = openReport;
@@ -412,7 +442,7 @@ function bindUi(): void {
     if ((t instanceof HTMLInputElement && t.type !== 'range' && t.type !== 'checkbox') || t instanceof HTMLSelectElement) return;
     const menuOpen = !$('#menu').classList.contains('hidden');
     if (e.key === 'Escape') {
-      if (anyModalOpen()) { if (mode === 'play' || mode === 'replay') closeModals(); }
+      if (anyModalOpen()) { if (mode === 'play' || mode === 'replay' || !$('#lab').classList.contains('hidden')) closeModals(); }
       else showMenu();
       return;
     }

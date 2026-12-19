@@ -130,3 +130,35 @@ fn old_net_genomes_without_eject_output_upgrade_silently() {
         }
     }
 }
+
+#[test]
+fn training_runs_generations_deterministically() {
+    use replay::train::{Job, Settings, Trainer, scores_from_text, scores_to_text};
+    let settings = "from = hunter\npop = 6\ngames = 2\ncopies = 2\nminutes = 0.4\nopponents = farmer:10,random:5\nseed = 3\ngens = 2";
+    let run = || {
+        let mut t = Trainer::new(Settings::parse(settings).unwrap()).unwrap();
+        while !t.done() {
+            let g = t.generation;
+            for k in 0..2 {
+                // Through text, the way a worker gets and returns it.
+                let job = Job::parse(&t.job(g, k).unwrap().to_text()).unwrap();
+                let scores = scores_from_text(&scores_to_text(&job.run().unwrap())).unwrap();
+                t.submit(k, scores).unwrap();
+            }
+        }
+        t.json()
+    };
+    let a = run();
+    assert_eq!(a, run(), "same settings, same training");
+    assert!(a.contains("\"gen\":2"));
+    // An older generation's game can be replayed and still verifies.
+    let mut t = Trainer::new(Settings::parse(settings).unwrap()).unwrap();
+    for k in 0..2 {
+        let s = t.job(0, k).unwrap().run().unwrap();
+        assert_eq!(s.len(), 7, "6 candidates + start");
+        t.submit(k, s).unwrap();
+    }
+    let bytes = t.job(0, 1).unwrap().record().unwrap();
+    let data = replay::ReplayData::decode(&bytes).unwrap();
+    assert!(data.players.iter().any(|p| p.strategy == "start"));
+}

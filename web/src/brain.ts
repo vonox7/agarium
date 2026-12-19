@@ -66,7 +66,7 @@ const sign = (w: number) => (w >= 0 ? '{+}' : '{-}');
  * lines, strongest first), and which outputs it drives. */
 function neuronTip(j: number, act: number, bias: number, listens: string[], outs: { label: string; w: number }[]): string {
   if (!listens.length || !outs.some((o) => Math.abs(o.w) > 0.01)) {
-    return `**Unused neuron ${j + 1}**\nIts weights are all 0, so it does nothing yet.\nThe hand-made starting weights only use a few neurons; evolution (\`agarium evolve\`) can recruit the rest.`;
+    return `**Unused neuron ${j + 1}**\nIts weights are all 0, so it does nothing yet.\nThe hand-made starting weights only use a few neurons; training (the **Training lab**) can recruit the rest.`;
   }
   const drives = outs.filter((o) => Math.abs(o.w) > 0.05).map((o) => `${sign(o.w)} ${o.label} ${Math.abs(o.w).toFixed(1)}`).join(' · ');
   return [
