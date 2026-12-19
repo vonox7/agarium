@@ -22,6 +22,8 @@ use std::f32::consts::TAU;
 use std::fmt::Write;
 
 pub const SECTORS: usize = 8;
+/// Food weight (≈ close pellets) at which a sector counts as full when it is the richest.
+const FOOD_FULL: f32 = 4.0;
 pub const CHANNELS: [&str; 4] = ["food", "threat", "prey", "obstacle"];
 pub const GLOBALS: [&str; 4] = ["size", "split shot", "cells", "merge ready"];
 /// Sensed values: 8 sectors x 4 channels + globals.
@@ -206,9 +208,13 @@ impl Agent for RadarBot {
         let view = (o.view_max - o.view_min).len() * 0.5;
         let mut x = [0.0f32; NI];
 
+        // Food: nearby pellets count much more than far ones (inverse square
+        // past the cell's own size), so the sectors differ clearly.
+        let near = big.1 + 150.0;
+        let food_w = |d: V2| 1.0 / (1.0 + d.len2() / (near * near));
         o.for_each_pellet(|p| {
             let d = p.pos - c;
-            x[idx(sector_of(d), 0)] += 1.0 / (1.0 + d.len() / 250.0);
+            x[idx(sector_of(d), 0)] += food_w(d);
         });
         let put_max = |x: &mut [f32; NI], d: V2, ch: usize, v: f32| {
             let i = idx(sector_of(d), ch);
@@ -238,7 +244,7 @@ impl Agent for RadarBot {
                 }
                 Kind::Ejected => {
                     if big.2 >= cfg.eat_ratio * b.mass {
-                        x[idx(sector_of(d), 0)] += 3.0 / (1.0 + d.len() / 250.0);
+                        x[idx(sector_of(d), 0)] += 3.0 * food_w(d);
                     }
                 }
                 Kind::Virus => {
@@ -267,8 +273,12 @@ impl Agent for RadarBot {
                 }
             }
         }
+        // Relative to the richest sector (1 = the best direction for food), so
+        // plenty of food everywhere still shows where there is most; a little
+        // food stays small.
+        let richest = (0..SECTORS).map(|i| x[idx(i, 0)]).fold(FOOD_FULL, f32::max);
         for i in 0..SECTORS {
-            x[idx(i, 0)] = (x[idx(i, 0)] / 6.0).tanh();
+            x[idx(i, 0)] /= richest;
         }
         let gi = SECTORS * 4;
         x[gi] = (s.mass.max(1.0).log10() - 1.0) / 3.0;

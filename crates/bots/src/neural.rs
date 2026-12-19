@@ -8,7 +8,7 @@ use sim::{Action, Agent, Observation, V2};
 use std::fmt::Write;
 
 pub const INPUTS: [&str; 13] = [
-    "food x", "food y", "danger x", "danger y", "prey x", "prey y", "virus x", "virus y", "wall x", "wall y", "size", "split shot",
+    "food x", "food y", "danger x", "danger y", "prey x", "prey y", "virus x", "virus y", "wall x", "wall y", "size", "prey near",
     "merge ready",
 ];
 pub const OUTPUTS: [&str; 4] = ["move x", "move y", "split", "eject"];
@@ -41,8 +41,11 @@ pub fn genes() -> Vec<Gene> {
 }
 
 /// Hand-wired starting point so evolution starts from a working bot:
-/// h0/h1 sum the x/y steering senses (danger weighted most), h2 fires on a
-/// clean split shot. The other units start silent for evolution to use.
+/// h0/h1 sum the x/y steering senses (danger weighted most). h2 listens to
+/// "prey near" and drives split, but starts just below the firing point: the
+/// net is never told whether a split would land, so splitting blindly loses
+/// mass, and when to split is left for evolution to find (one small mutation
+/// away). The other units start silent for evolution to use.
 pub fn default_genome() -> Vec<f32> {
     let mut g = vec![0.0f32; N_GENES];
     let w1 = |g: &mut Vec<f32>, h: usize, i: usize, v: f32| g[h * NI + i] = v;
@@ -53,9 +56,9 @@ pub fn default_genome() -> Vec<f32> {
         w1(&mut g, h, 6 + axis, 1.0); // virus
         w1(&mut g, h, 8 + axis, 1.5); // wall
     }
-    w1(&mut g, 2, 11, 3.0);
+    w1(&mut g, 2, 11, 4.0);
     let b1 = NH * NI;
-    g[b1 + 2] = -1.5;
+    g[b1 + 2] = -3.85; // at most tanh(0.15) -> split 3 * 0.15 - 0.5 < 0: off, barely
     let w2 = b1 + NH;
     g[w2] = 2.0; // move x <- h0
     g[w2 + NH + 1] = 2.0; // move y <- h1
@@ -116,20 +119,17 @@ impl Agent for NeuralBot {
         let wall = squash(s.wall);
         let virus = squash(s.virus * 2.0);
         let size = ((s.mass.max(1.0)).log10() - 1.0) / 3.0;
+        let prey = squash(s.prey_field * 2.0);
         self.x = [
-            s.food.x, s.food.y, danger.x, danger.y, s.prey.x, s.prey.y, virus.x, virus.y, wall.x, wall.y, size,
-            s.split_shot as u8 as f32,
+            s.food.x, s.food.y, danger.x, danger.y, prey.x, prey.y, virus.x, virus.y, wall.x, wall.y, size,
+            prey.len(),
             o.my_merge_progress(),
         ];
         self.forward();
         let dir = V2::new(self.y[0], self.y[1]);
-        let split = self.y[2] > 0.0 && s.split_shot;
-        if split {
-            return Action::toward(s.prey_pos.unwrap_or(s.center)).with_split(true);
-        }
         let dir = if dir.len2() < 1e-4 { s.food.norm_or(V2::new(1.0, 0.0)) } else { dir.norm_or(V2::ZERO) };
-        // "eject" output: press W, shooting mass the way it moves.
-        Action::toward(s.center + dir * 600.0).with_eject(self.y[3] > 0.0)
+        // "split" / "eject" outputs: press space / W, toward where it moves.
+        Action::toward(s.center + dir * 600.0).with_split(self.y[2] > 0.0).with_eject(self.y[3] > 0.0)
     }
 
     fn inspect(&self) -> Option<String> {

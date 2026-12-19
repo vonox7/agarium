@@ -61,7 +61,7 @@ Two separate ideas:
 | algorithm | built-in strategies | idea |
 |---|---|---|
 | `field` | `hunter` (chases prey, splits onto it), `farmer` (eats food, avoids fights), `coward` (flees, hides under viruses) | weighted steering field: food, prey, threat, memory, virus, wall, hide, split-kill; virus shots (eject into a virus until it fires at a big enemy behind it) |
-| `neural` | default weights | tiny MLP 13 → 6 → 4 (move x/y, split, eject) on the summed steering vectors + merge readiness (112 weights) |
+| `neural` | default weights | tiny MLP 13 → 6 → 4 (move x/y, split, eject) on the summed steering vectors (food, danger, all edible cells, viruses, walls) + size, prey strength and merge readiness; no hand-made split check (112 weights) |
 | `radar` | default weights | Egocentric radar (8 directions × {food, threat, prey, obstacle} + size, split shot, cells, merge ready); one shared net (16 → 6 → 1) scores each direction from what is ahead, beside and behind it, and the bot steers along the softmax blend; linear split and eject units (122 weights) |
 | `random` | default | baseline |
 

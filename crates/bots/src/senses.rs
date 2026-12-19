@@ -82,6 +82,9 @@ pub struct Senses {
     /// Direction to the best edible cell, scaled 0..1 by how attractive it is.
     pub prey: V2,
     pub prey_pos: Option<V2>,
+    /// Pull toward all edible cells at once: each pulls by its size (relative
+    /// to my biggest cell, full at 1/4) and closeness squared. Unbounded sum.
+    pub prey_field: V2,
     /// prey mass / my biggest cell's mass.
     pub prey_ratio: f32,
     /// A split now would land on the best prey.
@@ -150,6 +153,7 @@ impl Perception {
             Some(-d * (t * t * (mass / mm).min(5.0) / dist))
         };
 
+        let view = (o.view_max - o.view_min).len() * 0.5;
         let mut best: Option<(f32, V2, f32)> = None;
         let mut nearest_virus: Option<(f32, V2)> = None;
         o.for_each_body(|b| {
@@ -161,6 +165,8 @@ impl Perception {
                         s.danger += v;
                         s.threatened = true;
                     } else if big.2 >= ratio * b.mass {
+                        let t = (1.0 - dc / view).max(0.0);
+                        s.prey_field += to * ((b.mass / big.2 * 4.0).min(1.0) * t * t / dc);
                         let score = b.mass / dc;
                         if best.is_none_or(|x| score > x.0) {
                             best = Some((score, b.pos, b.mass));

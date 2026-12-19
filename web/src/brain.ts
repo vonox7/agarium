@@ -273,7 +273,9 @@ export function drawRadarRing(c: CanvasRenderingContext2D, cx: number, cy: numbe
       c.arc(cx, cy, ro, a0, a1);
       c.arc(cx, cy, ri, a1, a0, true);
       c.closePath();
-      c.fillStyle = rgba(CHANNEL_RGB[ch], 0.08 + 0.85 * Math.sqrt(v));
+      // Food is relative to the richest direction, so it is shown linearly to
+      // keep the differences; the rest get sqrt so faint signals still show.
+      c.fillStyle = rgba(CHANNEL_RGB[ch], 0.06 + 0.9 * (ch === 0 ? v : Math.sqrt(v)));
       c.fill();
     }
   }

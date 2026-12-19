@@ -70,7 +70,7 @@ const AXIS = '\n**x:** {-} left · {+} right\n**y:** {-} up · {+} down';
 const TERMS: Record<string, string> = {
   // steering terms / net inputs (vector senses)
   food: '{food}\nDirection with the most food nearby.\nLonger = more food.',
-  prey: '{prey}\nDirection to the best **smaller** cell to eat.\nLonger = juicier or closer.',
+  prey: '{prey}\nPull toward **smaller** cells I can eat.\nLonger = juicier or closer.',
   danger: '{danger}\nPush **away** from bigger cells that could eat me.\nGrows fast when they get close.',
   memory: '{memory}\nPush away from dangerous cells seen recently, now **off screen**.',
   virus: '{virus}\nPush away from viruses that would **pop** my biggest cell.',
@@ -82,12 +82,13 @@ const TERMS: Record<string, string> = {
   // globals / scalars
   size: '**size**\nMy total mass, log scale.\n0 = start size · 1 ≈ 10 000 mass',
   'split shot': '**split shot**\n1 when splitting **right now** would land on a prey cell.',
+  'prey near': '**prey near**\nHow strong the {prey} pull is: 0 = nothing to eat · 1 = big prey close by.\nWhether a split would land is for the net to learn.',
   cells: '**cells**\nHow split I am: pieces ÷ 16.',
   'merge ready': '**merge ready**\nHow soon my pieces can merge again.\n0 = just split · 1 = can merge (or not split)',
   // outputs
   'move x': '**move x** · output\nWhere to steer: {-} left · {+} right',
   'move y': '**move y** · output\nWhere to steer: {-} up · {+} down',
-  split: '**split** · output\nAbove 0 = split now.\nOnly acted on when a split would hit prey.',
+  split: '**split** · output\nAbove 0 = split now, toward where it moves.',
   eject: '**eject** · output\nAbove 0 = press W: shoot a blob of mass the way it moves.\nNew, so it starts silent; evolution can find uses for it.',
   'virus shot': '**Virus shot**\nA big enemy is behind a virus: standing still and ejecting mass into the virus until it bursts, which fires a new virus straight at the enemy.',
   // states & overlays

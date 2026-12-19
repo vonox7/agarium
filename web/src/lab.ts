@@ -499,7 +499,7 @@ function genTip(g: number): string {
 /** A weight matrix inside a net's genome: rows x cols weights (row-major), then optionally one bias per row. */
 interface Grid { title: string; rows: string[]; cols: string[]; groups?: [string, number][]; at: number; bias?: number; rotate?: boolean }
 
-const NEURAL_IN = ['food x', 'food y', 'danger x', 'danger y', 'prey x', 'prey y', 'virus x', 'virus y', 'wall x', 'wall y', 'size', 'split shot', 'merge ready'];
+const NEURAL_IN = ['food x', 'food y', 'danger x', 'danger y', 'prey x', 'prey y', 'virus x', 'virus y', 'wall x', 'wall y', 'size', 'prey near', 'merge ready'];
 const OUTS = ['move x', 'move y', 'split', 'eject'];
 const hidden = (n: number) => Array.from({ length: n }, (_, k) => `hidden ${k + 1}`);
 const RADAR_F = ['food', 'threat', 'prey', 'obstacle'].flatMap((c) => ['ahead', 'beside', 'behind'].map((p) => `${c} ${p}`)).concat(['size', 'split shot', 'cells', 'merge ready']);
