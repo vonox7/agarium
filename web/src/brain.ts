@@ -406,7 +406,7 @@ function drawRadar(d: BrainRadar, w: number, h: number): void {
     ctx.fillText(name, ox + 11, oys[k] - 6);
     const o = nh * nf + 2 * nh + k * (na + 1);
     const lines = topWeights(d.headInputs.map((n, i) => ({ label: `**${n}**`, w: g[o + i] })));
-    const tipText = [`**${name}** · ${y[k].toFixed(2)} (${y[k] > 0 ? 'yes' : 'no'})`, k === 0 ? 'Splits only with a clean split shot.' : 'Above 0 = presses W.', '', ...lines, `(bias ${g[o + na].toFixed(1)})`].join('\n');
+    const tipText = [`**${name}** · ${y[k].toFixed(2)} (${y[k] > 0 ? 'yes' : 'no'})`, k === 0 ? 'Above 0 = splits, toward where it goes.' : 'Above 0 = presses W.', '', ...lines, `(bias ${g[o + na].toFixed(1)})`].join('\n');
     panelTips.push({ x: ox - 8, y: oys[k] - 14, w: 60, h: 28, text: tipText });
     ctx.fillStyle = signed(y[k], 0.95);
     ctx.fillText(y[k].toFixed(2), ox + 11, oys[k] + 7);
@@ -466,7 +466,7 @@ export function drawBrainOnCell(c: CanvasRenderingContext2D, cx: number, cy: num
     const re = r0 + 4 * 8 * dpr;
     worldTips.push({ x: cx - re, y: cy - re, w: 2 * re, h: r0 * 0.4, text: `${explain('radar view')}\n${explain('decision')}` });
     const g = d.x.slice(d.sectors * d.channels.length);
-    caption(c, `merge ${(g[3] ?? 1).toFixed(2)} · split shot ${g[1] ? 'yes' : 'no'}`, cx, cy + r0 + 4 * 8 * dpr + 14 * dpr, '#dfe7ff', dpr);
+    caption(c, `merge ${(g[2] ?? 1).toFixed(2)} · split ${d.y[0] > 0 ? 'yes' : 'no'}`, cx, cy + r0 + 4 * 8 * dpr + 14 * dpr, '#dfe7ff', dpr);
   } else if (d.type === 'field') {
     pulls(d.terms.map(([n, x, y, w]) => ({ n, x: x * w, y: y * w })), d.dir);
     const state = d.split ? 'split attack!' : d.shot != null ? `virus shot · ${d.shot} to go` : d.threatened ? 'threatened' : 'safe';

@@ -109,10 +109,7 @@ pub fn builtin(name: &str) -> Option<Spec> {
 pub fn upgrade_genome(kind: &str, g: Vec<f32>) -> Vec<f32> {
     let (ni, nh, no) = match kind {
         "neural" => (neural::NI, neural::NH, neural::NO),
-        // The radar was redesigned (direction scorer); genomes of the old
-        // design don't map onto it, so they start over from the default.
-        "radar" if g.len() == radar::N_GENES => return g,
-        "radar" => return radar::default_genome(),
+        "radar" => return upgrade_radar(g),
         _ => return g,
     };
     let full = nh * ni + nh + no * nh + no;
@@ -138,6 +135,37 @@ pub fn upgrade_genome(kind: &str, g: Vec<f32>) -> Vec<f32> {
     out.resize(out.len() + (no - old_no) * nh, 0.0);
     out.extend_from_slice(&g[w2 + old_no * nh..w2 + old_no * nh + old_no]);
     out.resize(full, 0.0);
+    out
+}
+
+/// Radar genomes: the current shape is kept. The shape from before the
+/// "split shot" global was removed (16 features, 6 head inputs, 122 genes)
+/// drops that input's weights; the old split unit was only ever used behind
+/// the split check, so it is reset to the default (off). Anything older (the
+/// x/y design) does not map onto the direction scorer and starts over.
+fn upgrade_radar(g: Vec<f32>) -> Vec<f32> {
+    use radar::{HEAD, N_GENES, NA, NF, NH};
+    const OLD_NF: usize = NF + 1;
+    const OLD_NA: usize = NA + 1;
+    const SHOT: usize = 13; // feature index of "split shot" (after 12 channel features + size)
+    const SHOT_HEAD: usize = 1; // head input index (after size)
+    if g.len() == N_GENES {
+        return g;
+    }
+    if g.len() != NH * OLD_NF + 2 * NH + 2 * (OLD_NA + 1) {
+        return radar::default_genome();
+    }
+    let mut out = Vec::with_capacity(N_GENES);
+    for h in 0..NH {
+        out.extend(g[h * OLD_NF..(h + 1) * OLD_NF].iter().enumerate().filter(|(i, _)| *i != SHOT).map(|(_, w)| *w));
+    }
+    let b1 = NH * OLD_NF;
+    out.extend_from_slice(&g[b1..b1 + 2 * NH]);
+    let d = radar::default_genome();
+    out.extend_from_slice(&d[HEAD..HEAD + NA + 1]);
+    let eject = b1 + 2 * NH + OLD_NA + 1;
+    out.extend(g[eject..eject + OLD_NA + 1].iter().enumerate().filter(|(i, _)| *i != SHOT_HEAD).map(|(_, w)| *w));
+    debug_assert_eq!(out.len(), N_GENES);
     out
 }
 
@@ -228,4 +256,38 @@ pub fn default_roster(total: u32) -> Vec<Spec> {
         out.extend(std::iter::repeat_n(preset(name).unwrap(), n as usize));
     }
     out
+}
+
+#[cfg(test)]
+mod radar_upgrade_tests {
+    use super::*;
+
+    /// A radar genome saved with the old "split shot" global keeps all its
+    /// other weights.
+    #[test]
+    fn old_radar_genome_drops_split_shot() {
+        use radar::{HEAD, N_GENES, NA, NF, NH};
+        let new: Vec<f32> = (0..N_GENES).map(|i| i as f32 + 1.0).collect();
+        // Build the old shape by inserting a -1 for "split shot" everywhere.
+        let mut old = Vec::new();
+        for h in 0..NH {
+            let row = &new[h * NF..(h + 1) * NF];
+            old.extend_from_slice(&row[..13]);
+            old.push(-1.0);
+            old.extend_from_slice(&row[13..]);
+        }
+        old.extend_from_slice(&new[NH * NF..HEAD]);
+        for k in 0..2 {
+            let u = &new[HEAD + k * (NA + 1)..HEAD + (k + 1) * (NA + 1)];
+            old.push(u[0]);
+            old.push(-1.0);
+            old.extend_from_slice(&u[1..]);
+        }
+        assert_eq!(old.len(), 122);
+        let up = upgrade_genome("radar", old);
+        let d = radar::default_genome();
+        assert_eq!(&up[..HEAD], &new[..HEAD]);
+        assert_eq!(&up[HEAD..HEAD + NA + 1], &d[HEAD..HEAD + NA + 1]);
+        assert_eq!(&up[HEAD + NA + 1..], &new[HEAD + NA + 1..]);
+    }
 }

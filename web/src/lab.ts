@@ -507,8 +507,8 @@ interface Grid { title: string; rows: string[]; cols: string[]; groups?: [string
 const NEURAL_IN = ['food x', 'food y', 'danger x', 'danger y', 'prey x', 'prey y', 'virus x', 'virus y', 'wall x', 'wall y', 'size', 'prey near', 'merge ready'];
 const OUTS = ['move x', 'move y', 'split', 'eject'];
 const hidden = (n: number) => Array.from({ length: n }, (_, k) => `hidden ${k + 1}`);
-const RADAR_F = ['food', 'threat', 'prey', 'obstacle'].flatMap((c) => ['ahead', 'beside', 'behind'].map((p) => `${c} ${p}`)).concat(['size', 'split shot', 'cells', 'merge ready']);
-const RADAR_H = ['size', 'split shot', 'cells', 'merge ready', 'most prey', 'most threat'];
+const RADAR_F = ['food', 'threat', 'prey', 'obstacle'].flatMap((c) => ['ahead', 'beside', 'behind'].map((p) => `${c} ${p}`)).concat(['size', 'cells', 'merge ready']);
+const RADAR_H = ['size', 'cells', 'merge ready', 'most prey', 'most threat'];
 
 const NET_SHAPE: Record<string, Grid[]> = {
   neural: [
@@ -516,10 +516,10 @@ const NET_SHAPE: Record<string, Grid[]> = {
     { title: 'Hidden neurons → outputs', rows: OUTS, cols: ['1', '2', '3', '4', '5', '6'], at: 6 * 13 + 6, bias: 6 * 13 + 6 + 4 * 6 },
   ],
   radar: [
-    { title: 'What a direction looks like → hidden neurons (shared by all 8 directions)', rows: hidden(6), cols: RADAR_F, groups: [['food', 3], ['threat', 3], ['prey', 3], ['obstacle', 3], ['globals', 4]], at: 0, bias: 96, rotate: true },
-    { title: 'Hidden neurons → direction score', rows: ['score'], cols: ['1', '2', '3', '4', '5', '6'], at: 102 },
-    // Each unit: 6 weights then its bias.
-    { title: 'Split and eject', rows: ['split', 'eject'], cols: [...RADAR_H, 'bias'], at: 108, rotate: true },
+    { title: 'What a direction looks like → hidden neurons (shared by all 8 directions)', rows: hidden(6), cols: RADAR_F, groups: [['food', 3], ['threat', 3], ['prey', 3], ['obstacle', 3], ['globals', 3]], at: 0, bias: 90, rotate: true },
+    { title: 'Hidden neurons → direction score', rows: ['score'], cols: ['1', '2', '3', '4', '5', '6'], at: 96 },
+    // Each unit: 5 weights then its bias.
+    { title: 'Split and eject', rows: ['split', 'eject'], cols: [...RADAR_H, 'bias'], at: 102, rotate: true },
   ],
 };
 

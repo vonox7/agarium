@@ -13,7 +13,8 @@
 //! compass points and weights barely mattered.)
 //!
 //! Split and eject: one linear unit each, over the globals plus the strongest
-//! prey and threat signal anywhere.
+//! prey and threat signal anywhere. Nothing checks whether a split would
+//! land: when to split is the net's to learn. It splits toward where it goes.
 
 use crate::genome::Gene;
 use crate::senses::Perception;
@@ -25,7 +26,7 @@ pub const SECTORS: usize = 8;
 /// Food weight (≈ close pellets) at which a sector counts as full when it is the richest.
 const FOOD_FULL: f32 = 4.0;
 pub const CHANNELS: [&str; 4] = ["food", "threat", "prey", "obstacle"];
-pub const GLOBALS: [&str; 4] = ["size", "split shot", "cells", "merge ready"];
+pub const GLOBALS: [&str; 3] = ["size", "cells", "merge ready"];
 /// Sensed values: 8 sectors x 4 channels + globals.
 pub const NI: usize = SECTORS * CHANNELS.len() + GLOBALS.len();
 pub const PLACES: [&str; 3] = ["ahead", "beside", "behind"];
@@ -91,8 +92,9 @@ pub fn genes() -> Vec<Gene> {
 
 /// Hand-wired start: hidden 1 likes food and prey ahead, dislikes threats and
 /// obstacles ahead or beside, and likes a threat behind (running away).
-/// Split whenever there is a clean split shot; never eject. Hidden 2..6 start
-/// silent for training to use.
+/// Split starts just below firing on the strongest prey (it is never told
+/// whether a split would land, so blind splits lose mass; training decides
+/// when); never eject. Hidden 2..6 start silent for training to use.
 pub fn default_genome() -> Vec<f32> {
     let mut g = vec![0.0; N_GENES];
     let f = |c: usize, p: usize| c * PLACES.len() + p;
@@ -109,7 +111,8 @@ pub fn default_genome() -> Vec<f32> {
         g[i] = w;
     }
     g[W2] = 3.0;
-    g[HEAD + NA] = 0.5; // split bias (split shot gates it)
+    g[HEAD + GLOBALS.len()] = 1.0; // most prey > split
+    g[HEAD + NA] = -1.05; // split bias: off even at full prey, barely
     g[HEAD + (NA + 1) + NA] = -1.0; // eject bias: off
     g
 }
@@ -280,16 +283,12 @@ impl Agent for RadarBot {
         for i in 0..SECTORS {
             x[idx(i, 0)] /= richest;
         }
-        let gi = SECTORS * 4;
+        let gi = SECTORS * CHANNELS.len();
         x[gi] = (s.mass.max(1.0).log10() - 1.0) / 3.0;
-        x[gi + 1] = s.split_shot as u8 as f32;
-        x[gi + 2] = s.n_cells as f32 / cfg.max_cells as f32;
-        x[gi + 3] = o.my_merge_progress();
+        x[gi + 1] = s.n_cells as f32 / cfg.max_cells as f32;
+        x[gi + 2] = o.my_merge_progress();
         self.x = x;
         self.decide();
-        if self.y[0] > 0.0 && s.split_shot {
-            return Action::toward(s.prey_pos.unwrap_or(c)).with_split(true);
-        }
         // The blend can cancel out (equal pulls from opposite sides): then
         // follow the strongest direction.
         let dir = if self.dir.len2() < 1e-6 {
@@ -299,7 +298,7 @@ impl Agent for RadarBot {
         } else {
             self.dir.norm_or(V2::ZERO)
         };
-        Action::toward(c + dir * 600.0).with_eject(self.y[1] > 0.0)
+        Action::toward(c + dir * 600.0).with_split(self.y[0] > 0.0).with_eject(self.y[1] > 0.0)
     }
 
     fn inspect(&self) -> Option<String> {

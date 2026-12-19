@@ -249,7 +249,7 @@ export interface BrainRadar {
   sectors: number;
   channels: string[];
   globals: string[];
-  /** Names of the 16 features each direction is scored on. */
+  /** Names of the 15 features each direction is scored on. */
   features: string[];
   heads: string[];
   headInputs: string[];
