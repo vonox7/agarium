@@ -62,8 +62,8 @@ export interface AgariumExports {
   train_submit(game: number): number;
   train_state(): number;
   train_champion(): number;
-  /** Run as text, keeping the last `keepPops` generations' populations; 0 = none. */
-  train_save(keepPops: number): number;
+  /** Run as text (to resume later); 0 = none. */
+  train_save(): number;
   /** Saved run text in in_buf. 1 = ok, negative = -(error length). */
   train_load(): number;
   train_clear(): void;
@@ -94,15 +94,19 @@ export interface MyStrategy {
 export type Score6 = [number, number, number, number, number, number];
 
 export interface TrainGen {
+  /** The current bot as it played this generation. */
+  center: Score6;
   best: Score6;
   mean: Score6;
   worst: Score6;
   start: Score6;
-  /** Fitness totals: best, mean, worst, start, champion (mean over its generations). */
+  /** Fitness totals: center, best trial, mean of trials, worst trial, start. */
   t: [number, number, number, number, number];
-  evals: number;
+  /** How far the update moved the bot (root mean square, in 0..1 gene units). */
+  step: number;
+  /** The current bot's genes this generation. */
   champ: number[];
-  popMean: number[];
+  /** Every candidate's score (center first, then the trial changes). */
   totals: number[];
 }
 
@@ -119,6 +123,8 @@ export interface TrainState {
   /** [name, min, max, default] */
   genes: [string, number, number, number][];
   start: number[];
+  /** The current bot (after the last update). */
+  current: number[];
   history: TrainGen[];
 }
 

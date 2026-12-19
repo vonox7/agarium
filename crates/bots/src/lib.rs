@@ -67,7 +67,23 @@ fn defaults(kind: &str) -> Vec<f32> {
     genes(kind).unwrap_or_default().iter().map(|g| g.default).collect()
 }
 
+include!(concat!(env!("OUT_DIR"), "/tuned.rs"));
+
+/// A strategy by name: tuned built-in (presets/ folder), hand-made built-in,
+/// or one of the user's.
 pub fn preset(name: &str) -> Option<Spec> {
+    let name = if name == "glutton" { "farmer" } else { name };
+    if let Some((_, text)) = TUNED.iter().find(|t| t.0 == name)
+        && let Ok(mut s) = Spec::from_text(text)
+    {
+        s.label = name.to_string();
+        return Some(s);
+    }
+    builtin(name).or_else(|| CUSTOM.with(|c| c.borrow().iter().find(|s| s.label == name).cloned()))
+}
+
+/// The hand-made built-in strategies, and each algorithm's defaults.
+pub fn builtin(name: &str) -> Option<Spec> {
     // Old name, kept so earlier rosters and replays still load.
     let name = if name == "glutton" { "farmer" } else { name };
     let field = |label: &str, g: [f32; 14]| Spec { kind: "field".into(), label: label.into(), genome: g.to_vec() };
@@ -80,7 +96,7 @@ pub fn preset(name: &str) -> Option<Spec> {
         "neural" => Spec { kind: "neural".into(), label: "neural".into(), genome: neural::default_genome() },
         "radar" => Spec { kind: "radar".into(), label: "radar".into(), genome: radar::default_genome() },
         "random" => Spec { kind: name.into(), label: name.into(), genome: defaults(name) },
-        _ => return CUSTOM.with(|c| c.borrow().iter().find(|s| s.label == name).cloned()),
+        _ => return None,
     })
 }
 

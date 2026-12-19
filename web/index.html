@@ -132,7 +132,7 @@
   <div class="card wide lab">
     <button id="btnCloseLab" class="close">✕</button>
     <h2>Training lab</h2>
-    <p class="sub">Evolution in a browser tab: a population of slightly different bots plays real games, the best ones get copied with small random changes, again and again.</p>
+    <p class="sub">Training in a browser tab: the bot plays real games with small changes tried in both directions, and keeps moving the way that wins more. Runs until you pause it; continue any time.</p>
     <div id="labTabs" class="seg tabs"><button data-tab="train" class="on">Train</button><button data-tab="compare">Compare</button><button data-tab="mine">My strategies <i id="labMineN"></i></button></div>
     <section data-pane="train" class="labgrid">
       <aside>
@@ -140,9 +140,7 @@
         <div id="labFrom" class="seg wrap" data-tip="**Starting bot**&#10;Training starts from this strategy's settings and changes them.&#10;Field bots have 14 settings; the nets have 112 and 332 weights."></div>
         <h3>What counts as good</h3>
         <div id="labWeights" class="weights"></div>
-        <h3>Run size</h3>
-        <div id="labSize" class="seg"><button data-size="quick">Quick</button><button data-size="normal">Normal</button><button data-size="long">Long</button></div>
-        <p id="labSizeHint" class="hint"></p>
+        <p id="labLocked" class="hint hidden">Fixed for this run. Reset to change them.</p>
         <h3>Cores</h3>
         <label class="workers" data-tip="**Workers**&#10;Each one runs a whole game on its own CPU core.&#10;More = faster, but the computer gets busier."><input type="range" id="labWorkers" min="1" max="8"><span id="labWorkersN"></span></label>
         <div class="labbtns">
@@ -151,24 +149,32 @@
         </div>
         <p id="labStatus" class="hint"></p>
         <div id="labSave" class="savebox">
-          <label>Save the champion as <input type="text" id="labName" spellcheck="false" autocomplete="off" maxlength="24"></label>
-          <div class="labbtns"><button id="labSaveBtn" class="primary" data-tip="**Save as one of my strategies**&#10;Then play against it, compare it, share it, or keep training it.">Save</button><button id="labDownload" data-tip="**Download the champion**&#10;Its settings as a .genome text file.">Download</button></div>
+          <label>Save the current bot as <input type="text" id="labName" spellcheck="false" autocomplete="off" maxlength="24"></label>
+          <div class="labbtns"><button id="labSaveBtn" class="primary" data-tip="**Save as one of my strategies**&#10;Then play against it, compare it, share it, or keep training it.">Save</button><button id="labDownload" data-tip="**Download the current bot**&#10;Its settings as a .genome text file.">Download</button></div>
           <p id="labSaveMsg" class="hint"></p>
+        </div>
+        <div class="savebox">
+          <h3>Better than the built-in?</h3>
+          <p id="labTestMsg" class="hint"></p>
+          <div class="labbtns"><button id="labTest" data-tip="**Test now**&#10;24 fresh games (new seeds, not used in training): the current bot and the built-in play side by side, then compared game by game.">Test now</button></div>
+          <span id="labPRWrap" class="prwrap"><button id="labPR" class="primary" disabled>Propose as the new built-in</button></span>
         </div>
         <details class="how">
           <summary>How does training work?</summary>
-          <p><b>A generation</b>: every candidate plays several games at once (each in its own worker), as a few copies among fixed opponents. The unchanged starting bot plays along as a yardstick.</p>
-          <p><b>Score</b>: time alive, leaderboard place (1st counts 1, 2nd ½, 3rd ⅓…) and size, each compared with the average opponent and mixed by your weights. 1.0 = as good as an average opponent.</p>
-          <p><b>Next generation</b>: the best sixth survives unchanged; the rest are children of two good parents, mixing their settings, with a few settings nudged at random (mutation).</p>
-          <p><b>Noise</b>: one game is luck as much as skill; the dots show every candidate's score. So the <b>champion</b> is the one with the best average over at least two generations, not the luckiest.</p>
+          <p><b>No backpropagation</b>: a game can't be differentiated, so the trainer <i>estimates</i> which way is better by trying it (an evolution strategy, like OpenAI's 2017 one).</p>
+          <p><b>A generation</b>: the current bot, 12 pairs (24 for nets) of small opposite changes to it (+e and −e), and the unchanged starting bot all play the same games, a few copies each among fixed opponents, each game in its own worker.</p>
+          <p><b>The step</b>: the two halves of a pair played the very same games, so comparing them cancels most of the luck. Where +e beat −e, the bot moves a little toward e; adding up all 12 pairs gives the direction to go.</p>
+          <p><b>Score</b>: time alive, leaderboard place (1st counts 1, 2nd ½, 3rd ⅓…) and size, mixed by your weights; the starting bot (its average over the run) is 1.0×.</p>
+          <p><b>Nets are harder</b>: hundreds of weights need many more games for a good direction. Neural improves; radar (332 weights) hardly does yet in a browser-sized run.</p>
+          <p><b>Noise</b>: one generation's score is ±10% luck (the dots show every trial change). The thick line, the average of the last 5 generations, is the real progress.</p>
         </details>
       </aside>
       <main>
-        <h3>Score per generation</h3>
+        <h3>The current bot, compared with the starting bot</h3>
         <canvas id="labChart"></canvas>
-        <div class="legend"><span><i style="background:#ffd24f"></i>champion</span><span><i style="background:#6ee7ff"></i>best this generation</span><span><i style="background:#8f9cff"></i>average</span><span><i class="dash"></i>starting bot</span><span><i class="dotk"></i>each candidate</span></div>
+        <div class="legend"><span><i style="background:#ffd24f;height:3px"></i>current bot (trend of 5 generations)</span><span><i style="background:#ffd24f;opacity:.5"></i>each generation</span><span><i class="dash"></i>starting bot = 1.0×</span><span><i class="dotk"></i>each trial change</span><span><i style="background:#5ee08a;border-radius:50%;width:9px;height:9px"></i>tested: clearly better</span></div>
         <div id="labGen"></div>
-        <h3>Settings of the champion</h3>
+        <div class="genehead"><h3>Inside the current bot</h3><div id="labNetMode" class="seg hidden"><button data-nm="change">Change since start</button><button data-nm="weights">Weights</button></div></div>
         <canvas id="labGenes"></canvas>
         <p id="labGenesHint" class="hint"></p>
       </main>

@@ -1221,11 +1221,10 @@ pub extern "C" fn compare_record() -> i32 {
     })
 }
 
-/// Page: the training run as text (to store and resume), keeping the
-/// populations of the last `keep_pops` generations. 0 if none.
+/// Page: the training run as text (to store and resume). 0 if none.
 #[unsafe(no_mangle)]
-pub extern "C" fn train_save(keep_pops: u32) -> usize {
-    let t = TRAINER.with(|t| t.borrow().as_ref().map(|t| t.save(keep_pops as usize)));
+pub extern "C" fn train_save() -> usize {
+    let t = TRAINER.with(|t| t.borrow().as_ref().map(|t| t.save()));
     with(|a| t.map_or(0, |t| a.put(t)))
 }
 

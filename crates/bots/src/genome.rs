@@ -78,7 +78,7 @@ impl Spec {
             }
         }
         let kind = kind.ok_or("genome file has no 'kind'")?;
-        let mut spec = crate::preset(&kind).ok_or_else(|| format!("unknown kind '{kind}'"))?;
+        let mut spec = crate::builtin(&kind).ok_or_else(|| format!("unknown kind '{kind}'"))?;
         spec.kind = kind.clone();
         if let Some(l) = list {
             let l = crate::upgrade_genome(&kind, l);

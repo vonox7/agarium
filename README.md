@@ -24,7 +24,7 @@ enable Pages with source "GitHub Actions" in the repo settings).
 |------------------|------------|
 | `crates/sim`     | Deterministic simulation: world, physics, eating, splitting, viruses, spatial grids, `Agent` trait, `Observation`. No deps but `libm`. |
 | `crates/bots`    | Strategies + genomes, shared perception with memory. |
-| `crates/replay`  | `Match` runner, replay recording/playback, analysis/report, training (`train.rs`: scoring, arenas, genetic search). |
+| `crates/replay`  | `Match` runner, replay recording/playback, analysis/report, training (`train.rs`: scoring, arenas, evolution strategy). |
 | `crates/web`     | wasm module: game, replay viewer, camera, culling, draw list, report JSON, training exports. Raw `extern "C"` exports, no bindgen. |
 | `web/src`        | TypeScript UI: WebGL2 renderer (1 instanced draw call), HUD, report charts, brain view, training lab, worker pool. |
 
@@ -71,26 +71,33 @@ Rosters (custom game): `"200"` (default mix) or `"hunter:40, hunter{prey=6;threa
 
 ### Training
 
-The **Training lab** (start screen → *Train a bot*) runs a genetic search:
+The **Training lab** (start screen → *Train a bot*) runs an evolution strategy. A game can't be differentiated,
+so there is no backpropagation; the gradient is *estimated* from games instead:
 
-* **A generation**: every candidate plays as a few copies among fixed opponents, in several games at once (one per
-  worker). The unchanged starting bot plays along as a yardstick.
+* **A generation**: the current bot, 12 pairs of small opposite changes to it (+e / −e; 24 pairs for the nets)
+  and the unchanged starting bot all play the same games, a few copies each among fixed opponents, one game per
+  worker.
 * **Score**: time alive, leaderboard place (top-heavy: 1st counts 1, 2nd ½, 3rd ⅓…) and size (share of the
-  leader's mass), each divided by the opponents' average and mixed by adjustable weights. 1.0 = as good as an
-  average opponent, so scores are comparable across generations.
-* **Next generation**: elitism (best sixth) + tournament selection, uniform crossover, Gaussian mutation scaled to
-  each gene's range. Game outcomes are noisy, so the **champion** is the genome with the best *mean* over at least
-  two generations.
-* The page shows score per generation (every candidate as a dot, to show the noise), each generation's score parts,
-  how the champion's genes drift, and any training game can be replayed in the viewer. The champion downloads as a
-  `.genome` text file.
+  leader's mass), each divided by the opponents' average and mixed by adjustable weights.
+* **Update**: both halves of a pair played the very same games, so their difference cancels most of the luck.
+  The differences (as ranks) weighted by their directions give the gradient estimate; Adam steps the bot along
+  it. Genes are scaled to 0..1 by their ranges.
+* **Open-ended**: no run size; it trains until paused and continues any time, also after a reload (the run is
+  saved in the browser after every generation).
+* The chart shows the current bot relative to the starting bot (1.0× by definition), with a 5-generation trend
+  and every trial change as a dot. The field bots' settings show as a heat strip per generation, the nets as two
+  weight grids (input → hidden, hidden → output), as change since the start or as raw weights.
 
-Run sizes: Quick (~5 s on a 14-core laptop), Normal (~30 s), Long (minutes). The run is saved in the browser
-after every generation, so a reload continues where it stopped.
+**Proposing a better built-in**: every 10 generations (and on pause) the current bot plays 24 fresh games
+(seeds never used in training) against the built-in it started from, compared game by game. When it is clearly
+better (≥ +3% and more than 2.5 standard errors above 1.0), *Propose as the new built-in* opens GitHub with a new
+file `crates/bots/presets/<name>/<date>-x<score>.genome` ready to commit as a pull request. `build.rs` embeds the
+newest file per folder as that built-in's genome. With 40 generations in a quick check, hunter reached about
+1.3× and neural 1.1× the built-in; radar's 332 weights haven't improved yet at browser scale.
 
 The lab has three tabs:
 
-* **Train**: the above. Save the champion under a name of your own.
+* **Train**: the above. Save the current bot under a name of your own.
 * **Compare**: any strategies, built-in or yours, as equal groups of bots in the same games (4–32 games, all
   workers), scored like training against the average player, with ± ranges so you can tell luck from skill.
   Any game can be replayed.

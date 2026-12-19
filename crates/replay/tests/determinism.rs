@@ -134,7 +134,7 @@ fn old_net_genomes_without_eject_output_upgrade_silently() {
 #[test]
 fn training_runs_generations_deterministically() {
     use replay::train::{Job, Settings, Trainer, scores_from_text, scores_to_text};
-    let settings = "from = hunter\npop = 6\ngames = 2\ncopies = 2\nminutes = 0.4\nopponents = farmer:10,random:5\nseed = 3\ngens = 2";
+    let settings = "from = hunter\npairs = 3\ngames = 2\ncopies = 2\nminutes = 0.4\nopponents = farmer:10,random:5\nseed = 3\ngens = 2";
     let run = || {
         let mut t = Trainer::new(Settings::parse(settings).unwrap()).unwrap();
         while !t.done() {
@@ -155,7 +155,7 @@ fn training_runs_generations_deterministically() {
     let mut t = Trainer::new(Settings::parse(settings).unwrap()).unwrap();
     for k in 0..2 {
         let s = t.job(0, k).unwrap().run().unwrap();
-        assert_eq!(s.len(), 7, "6 candidates + start");
+        assert_eq!(s.len(), 8, "center + 3 pairs + start");
         t.submit(k, s).unwrap();
     }
     let bytes = t.job(0, 1).unwrap().record().unwrap();
@@ -166,7 +166,7 @@ fn training_runs_generations_deterministically() {
 #[test]
 fn training_resumes_exactly_after_save() {
     use replay::train::{Settings, Trainer};
-    let settings = "from = coward\npop = 5\ngames = 2\ncopies = 1\nminutes = 0.3\nopponents = farmer:6,random:3\nseed = 9\ngens = 3";
+    let settings = "from = coward\npairs = 2\ngames = 2\ncopies = 1\nminutes = 0.3\nopponents = farmer:6,random:3\nseed = 9\ngens = 3";
     let step = |t: &mut Trainer| {
         let g = t.generation;
         for k in 0..2 {
@@ -180,9 +180,9 @@ fn training_resumes_exactly_after_save() {
     }
     let mut b = Trainer::new(Settings::parse(settings).unwrap()).unwrap();
     step(&mut b);
-    let saved = b.save(1);
+    let saved = b.save();
     let mut c = Trainer::load(&saved).unwrap();
-    assert_eq!(c.save(1), saved, "save -> load -> save round-trips");
+    assert_eq!(c.save(), saved, "save -> load -> save round-trips");
     step(&mut c);
     step(&mut c);
     assert_eq!(a.json(), c.json(), "a resumed run continues exactly like an uninterrupted one");
