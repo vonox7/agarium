@@ -82,9 +82,6 @@ config! {
     /// The same for touching a virus (bigger cells pop on it).
     virus_overlap: f32 = 0.4,
     virus_eat_ratio: f32 = 1.33,
-    /// Cells heavier than this roll over viruses untouched (no pop), so a
-    /// late-game whale can still move through a map full of viruses.
-    virus_pop_max_mass: f32 = 5000.0,
     merge_base_secs: f32 = 20.0,
     merge_mass_secs: f32 = 0.02,
     /// While waiting to merge, siblings may sink into each other by up to this
@@ -96,6 +93,10 @@ config! {
     /// late in a game big players see most of the middle, so hidden spots are
     /// all near the edges. New viruses grow in on screen instead (renderer).
     virus_spawn_hidden: u32 = 0,
+    /// New viruses keep this many radii clear of the edge of any cell big
+    /// enough to pop on them, so a slow whale never finds one spawned right
+    /// in its path (it would have no time to steer around it).
+    virus_spawn_clear: f32 = 1.0,
     decay_per_sec: f32 = 0.002,
     decay_min_mass: f32 = 40.0,
     max_cell_mass: f32 = 22_500.0,

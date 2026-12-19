@@ -517,7 +517,6 @@ impl World {
     fn eat_bodies(&mut self) {
         let n = self.bodies.len();
         let (ratio, vratio, overlap, voverlap) = (self.cfg.eat_ratio, self.cfg.virus_eat_ratio, self.cfg.eat_overlap, self.cfg.virus_overlap);
-        let vmax = self.cfg.virus_pop_max_mass;
         let mut pops = std::mem::take(&mut self.scratch);
         pops.clear();
         for a in 0..n {
@@ -553,7 +552,7 @@ impl World {
                                     && d2 < ar * ar
                                     && !(b.owner == owner && self.tick < b.split_tick + 8)
                             }
-                            Kind::Virus => am >= vratio * b.mass && am <= vmax && covered(b.radius, voverlap),
+                            Kind::Virus => am >= vratio * b.mass && covered(b.radius, voverlap),
                         };
                         if !eat {
                             continue;
@@ -797,13 +796,15 @@ impl World {
         self.pellets.insert(Pellet { pos, color });
     }
 
-    /// Spawn a virus somewhere nobody is looking, clear of other bodies.
+    /// Spawn a virus clear of other bodies (well clear of cells that would pop on
+    /// it), and out of sight if `virus_spawn_hidden`.
     /// Returns false (try again next tick) if no such spot was found.
     fn spawn_virus(&mut self) -> bool {
         let ws = self.cfg.world_size;
         let m = self.cfg.virus_mass;
         let r = mass_to_radius(m);
         let hidden = self.cfg.virus_spawn_hidden != 0;
+        let (pop_mass, clear) = (self.cfg.virus_eat_ratio * m, self.cfg.virus_spawn_clear);
         let mut found = None;
         'try_pos: for _ in 0..12 {
             let pos = V2::new(self.rng.range(300.0, ws - 300.0), self.rng.range(300.0, ws - 300.0));
@@ -811,7 +812,11 @@ impl World {
                 if !b.alive {
                     continue;
                 }
-                let gap = if b.kind == Kind::Virus { r * 3.0 } else { r + 80.0 };
+                let gap = match b.kind {
+                    Kind::Virus => r * 3.0,
+                    Kind::Cell if b.mass >= pop_mass => r + 80.0 + b.radius * clear,
+                    _ => r + 80.0,
+                };
                 if (b.pos - pos).len() < b.radius + gap {
                     continue 'try_pos;
                 }
