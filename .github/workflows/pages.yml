@@ -30,6 +30,8 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: split-test-target  # bump to force a fresh save when target/ layout changes
       - wait: bun
       - run: bun install --frozen-lockfile || bun install
       # Typecheck, native tests and the wasm build are independent. Tests get their
