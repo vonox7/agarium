@@ -247,16 +247,25 @@ export interface BrainRadar {
   sectors: number;
   channels: string[];
   globals: string[];
-  /** Output names (older builds: move x, move y, split). */
-  outputs?: string[];
-  /** inputs: channel-major (channel * sectors + sector), then globals */
+  /** Names of the 16 features each direction is scored on. */
+  features: string[];
+  heads: string[];
+  headInputs: string[];
+  /** Sensed values: channel-major (channel * sectors + sector), then globals. */
   x: number[];
+  /** Hidden activations, direction-major (sector * nh + unit). */
   h: number[];
+  /** Score and share (softmax) per direction. */
+  score: number[];
+  p: number[];
+  /** Where it goes: the share-weighted blend of the directions. */
+  dir: [number, number];
+  /** Split and eject units. */
   y: number[];
   g: number[];
-  ni: number;
+  nf: number;
   nh: number;
-  no: number;
+  na: number;
 }
 
 export type Brain = BrainNet | BrainField | BrainRadar;

@@ -46,7 +46,7 @@ export function drawBrain(panel: HTMLElement, getData: () => Brain | null): void
   ctx.clearRect(0, 0, w, h);
   const title = panel.querySelector<HTMLElement>('.btitle')!;
   if (d.type === 'radar') {
-    if (last !== 'radar') title.innerHTML = `<span class="tt" data-tip="${esc(explain('radar')! + '\n\n**Left:** what it senses now\n**Middle:** its 8 hidden neurons\n**Right:** its outputs\nHover any label for details.')}">Radar net</span>`;
+    if (last !== 'radar') title.innerHTML = `<span class="tt" data-tip="${esc(explain('radar')! + '\n\n**Left:** what it senses now\n**Middle:** its 6 shared neurons, and the direction scores\n**Right:** split and eject\nHover any label for details.')}">Radar net</span>`;
     drawRadar(d, w, h);
   } else if (d.type === 'net') {
     if (last !== 'net') title.innerHTML = `<span class="tt" data-tip="${esc(explain('neural')! + '\n\nLines = weights: {+} cyan · {-} orange\nBrightness = signal flowing now\nHover any label for details.')}">Neural net</span>`;
@@ -58,7 +58,6 @@ export function drawBrain(panel: HTMLElement, getData: () => Brain | null): void
   last = d.type;
 }
 
-const DIRS = ['right', 'down-right', 'down', 'down-left', 'left', 'up-left', 'up', 'up-right'];
 
 const sign = (w: number) => (w >= 0 ? '{+}' : '{-}');
 
@@ -278,7 +277,7 @@ export function drawRadarRing(c: CanvasRenderingContext2D, cx: number, cy: numbe
       c.fill();
     }
   }
-  const mx = d.y[0], my = d.y[1], ml = Math.hypot(mx, my);
+  const [mx, my] = d.dir ?? [0, 0], ml = Math.hypot(mx, my);
   if (ml > 1e-3) {
     const ux = mx / ml, uy = my / ml, re = r0 + C * band;
     c.strokeStyle = 'rgba(255,255,255,0.9)';
@@ -311,111 +310,102 @@ function radarGlyph(cx: number, cy: number, R: number, sectors: number, value: (
   }
 }
 
+/** A ring of `n` wedges, one per direction, coloured by `color(sector)`. */
+function dirRing(cx: number, cy: number, R: number, n: number, color: (s: number) => string): void {
+  const da = (Math.PI * 2) / n;
+  for (let s = 0; s < n; s++) {
+    const a0 = s * da - da / 2 + 0.04, a1 = a0 + da - 0.08;
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, a0, a1);
+    ctx.arc(cx, cy, R * 0.38, a1, a0, true);
+    ctx.closePath();
+    ctx.fillStyle = color(s);
+    ctx.fill();
+  }
+}
+
 function drawRadar(d: BrainRadar, w: number, h: number): void {
-  const { sectors: S, ni, nh, no, g, x, h: hid, y } = d;
+  const { sectors: S, nf, nh, na, g, x, h: hid, p, y } = d;
   const C = d.channels.length;
-  // Left: what the bot senses right now.
-  const R = Math.min(68, h / 2 - 42), cx = R + 6, cy = R + 6;
+  // Left: what the bot senses right now, and where it goes.
+  const R = Math.max(30, Math.min(50, h / 2 - 58)), cx = R + 6, cy = R + 6;
   ctx.strokeStyle = 'rgba(120,150,220,0.25)';
   ctx.beginPath(); ctx.arc(cx, cy, R + 1, 0, Math.PI * 2); ctx.stroke();
   radarGlyph(cx, cy, R, S, (s, c) => x[c * S + s], (v, c) => rgba(CHANNEL_RGB[c], 0.07 + 0.93 * Math.min(1, Math.max(0, v))));
   ctx.fillStyle = '#fff';
   ctx.beginPath(); ctx.arc(cx, cy, 3, 0, Math.PI * 2); ctx.fill();
   panelTips.push({ x: cx - R, y: cy - R, w: 2 * R, h: 2 * R, text: `${explain('radar view')}\n${explain('decision')}` });
-  // Movement output as an arrow on the radar.
-  const mx = y[0], my = y[1], ml = Math.hypot(mx, my) || 1;
+  const [mx, my] = d.dir, ml = Math.hypot(mx, my) || 1;
   ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
   ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + (mx / ml) * R * 1.05, cy + (my / ml) * R * 1.05); ctx.stroke();
-  // Channel key + globals.
   ctx.font = '10px ui-sans-serif, system-ui, sans-serif';
   ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
-  let ky = 2 * R + 22;
-  let kx = 6;
+  let ky = 2 * R + 20;
   d.channels.forEach((name, c) => {
+    const kx = 6 + (c % 2) * 70, y0 = ky + Math.floor(c / 2) * 13;
     ctx.fillStyle = rgba(CHANNEL_RGB[c], 1);
-    ctx.fillRect(kx, ky - 4, 8, 8);
+    ctx.fillRect(kx, y0 - 4, 8, 8);
     ctx.fillStyle = '#aab6dc';
-    ctx.fillText(name, kx + 11, ky);
-    addTip(panelTips, ctx, name, kx + 11, ky, explain(name));
-    kx += 11 + ctx.measureText(name).width + 9;
+    ctx.fillText(name, kx + 11, y0);
+    addTip(panelTips, ctx, name, kx + 11, y0, explain(name));
   });
-  ky += 15;
+  ky += 30;
   d.globals.forEach((name, k) => {
     const v = x[C * S + k];
-    const gx = 6 + (k % 2) * 80, gy = ky + Math.floor(k / 2) * 26;
+    const gx = 6 + (k % 2) * 70, gy = ky + Math.floor(k / 2) * 24;
     ctx.fillStyle = '#aab6dc'; ctx.fillText(name, gx, gy);
     addTip(panelTips, ctx, name, gx, gy);
     ctx.fillStyle = signed(v, 0.95); ctx.fillText(v.toFixed(2), gx, gy + 12);
   });
 
-  // Middle: each hidden unit drawn as its receptive field (input weights per
-  // direction/channel; cyan = excites, orange = inhibits), outlined by its activation.
-  const hx0 = 2 * R + 40, cols = 2, rows = Math.ceil(nh / cols);
-  const gr = Math.min(22, (h - 10) / rows / 2 - 3);
-  const hxStep = gr * 2 + 10;
-  const pos: [number, number][] = [];
+  // Middle: the shared hidden neurons, each as 8 wedges = its activation when
+  // judging that direction; then the resulting direction shares.
+  const x0 = Math.max(2 * R + 20, 150), cols = 3, rows = Math.ceil(nh / cols);
+  const ox = w - 56;
+  const gr = Math.max(10, Math.min(24, (ox - x0 - 14) / cols / 2 - 6, (h - 8) / (rows + 1) / 2 - 9));
+  const step = (ox - x0 - 14) / cols;
+  ctx.font = '10px ui-sans-serif, system-ui, sans-serif';
+  ctx.textAlign = 'center';
   for (let j = 0; j < nh; j++) {
-    const px = hx0 + gr + (j % cols) * hxStep, py = 6 + gr + Math.floor(j / cols) * ((h - 12) / rows);
-    pos.push([px, py]);
-  }
-  const w2 = nh * ni + nh;
-  const outNames = d.outputs ?? ['move x', 'move y', 'split', 'eject'].slice(0, no);
-  const ox = w - 64, oys = outNames.map((_, k) => (h * (k + 1)) / (outNames.length + 1));
-  for (let k = 0; k < no; k++) for (let j = 0; j < nh; j++) {
-    const wt = g[w2 + k * nh + j];
-    if (Math.abs(wt) < 0.05) continue;
-    const s = Math.min(1, Math.abs(wt * hid[j]));
-    ctx.strokeStyle = signed(wt, 0.1 + 0.8 * s);
-    ctx.lineWidth = 0.5 + Math.min(3, Math.abs(wt));
-    ctx.beginPath(); ctx.moveTo(pos[j][0] + gr, pos[j][1]); ctx.lineTo(ox, oys[k]); ctx.stroke();
-  }
-  for (let j = 0; j < nh; j++) {
-    const [px, py] = pos[j];
-    // Summarise each sense by direction: the weights' vector sum says where
-    // that thing has to be to excite the neuron; their mean, "anywhere".
-    const rows: { w: number; line: string }[] = [];
-    for (let c = 0; c < C; c++) {
-      let vx = 0, vy = 0, mean = 0;
-      for (let s2 = 0; s2 < S; s2++) {
-        const wt = g[j * ni + c * S + s2], a = (s2 * Math.PI * 2) / S;
-        vx += wt * Math.cos(a); vy += wt * Math.sin(a); mean += wt / S;
-      }
-      const vm = Math.hypot(vx, vy) / (S / 2);
-      if (vm > 0.1) {
-        const k = ((Math.round(Math.atan2(vy, vx) / (Math.PI / 4)) % 8) + 8) % 8;
-        rows.push({ w: vm, line: `{+} {${d.channels[c]}} to the **${DIRS[k]}** · {-} to the ${DIRS[(k + 4) % 8]}  ${vm.toFixed(1)}` });
-      }
-      if (Math.abs(mean) > 0.1) rows.push({ w: Math.abs(mean), line: `${sign(mean)} {${d.channels[c]}} anywhere ${Math.abs(mean).toFixed(1)}` });
-    }
-    d.globals.forEach((n, k) => {
-      const wt = g[j * ni + C * S + k];
-      if (Math.abs(wt) > 0.05) rows.push({ w: Math.abs(wt), line: `${sign(wt)} **${n}** ${Math.abs(wt).toFixed(1)}` });
-    });
-    rows.sort((a, b) => b.w - a.w);
-    const outs = (d.outputs ?? ['move x', 'move y', 'split', 'eject'].slice(0, no)).map((n, k) => ({ label: `**${n}**`, w: g[w2 + k * nh + j] }));
-    const tip = neuronTip(j, hid[j], g[nh * ni + j], rows.map((r) => r.line), outs);
+    const px = x0 + step / 2 + (j % cols) * step, py = 4 + gr + Math.floor(j / cols) * (2 * gr + 18);
+    const ins = d.features.map((n, i) => ({ label: n, w: g[j * nf + i] }));
+    const out = g[nh * nf + nh + j];
+    const listens = topWeights(ins);
+    const tip = neuronTip(j, hid.reduce((a, _, k) => (k % nh === j ? Math.max(a, hid[k]) : a), -1), g[nh * nf + j], listens, [{ label: '**direction score**', w: out }]);
     if (tip.startsWith('**Unused')) {
       ctx.setLineDash([3, 4]); ctx.strokeStyle = 'rgba(170,182,220,0.22)'; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.arc(px, py, gr * 0.55, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
-      ctx.fillStyle = 'rgba(170,182,220,0.35)'; ctx.font = '9px ui-sans-serif, system-ui, sans-serif'; ctx.textAlign = 'center';
-      ctx.fillText('unused', px, py);
+      ctx.beginPath(); ctx.arc(px, py, gr * 0.7, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
     } else {
-      radarGlyph(px, py, gr, S, (s, c) => g[j * ni + c * S + s], (v) => signed(v, Math.min(1, Math.abs(v) / 2.5)));
-      ctx.strokeStyle = signed(hid[j], 0.25 + 0.75 * Math.min(1, Math.abs(hid[j])));
-      ctx.lineWidth = 1 + 2 * Math.min(1, Math.abs(hid[j]));
-      ctx.beginPath(); ctx.arc(px, py, gr + 2, 0, Math.PI * 2); ctx.stroke();
+      dirRing(px, py, gr, S, (s) => signed(hid[s * nh + j], 0.12 + 0.88 * Math.min(1, Math.abs(hid[s * nh + j]))));
+      ctx.fillStyle = signed(out, 0.95);
+      ctx.fillText(`${out >= 0 ? '+' : '−'}${Math.abs(out).toFixed(1)}`, px, py + gr + 8);
     }
-    const legend = tip.startsWith('**Unused') ? '' : `\n\n${explain('hidden')!.split('\n').slice(1).join('\n')}`;
-    panelTips.push({ x: px - gr, y: py - gr, w: 2 * gr, h: 2 * gr, text: tip + legend });
+    panelTips.push({ x: px - gr, y: py - gr, w: 2 * gr, h: 2 * gr + 14, text: `${tip}\n\n${explain('radar hidden')}\nNumber below = its weight in the direction score.` });
   }
+  // Direction shares.
+  const sr = gr * 1.1, sx = x0 + step / 2 + step - sr * 0.6, sy = h - sr - 4;
+  const pmax = Math.max(...p, 1e-6);
+  dirRing(sx, sy, sr, S, (s) => `rgba(255,255,255,${(0.08 + 0.92 * (p[s] / pmax)).toFixed(3)})`);
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + (mx / ml) * sr * 1.1, sy + (my / ml) * sr * 1.1); ctx.stroke();
+  ctx.fillStyle = '#aab6dc'; ctx.textAlign = 'left';
+  ctx.fillText('direction', sx + sr + 8, sy - 6);
+  ctx.fillText('scores', sx + sr + 8, sy + 6);
+  panelTips.push({ x: sx - sr, y: sy - sr, w: 2 * sr, h: 2 * sr, text: explain('direction score')! });
+
+  // Right: split and eject units.
   ctx.font = '11px ui-sans-serif, system-ui, sans-serif';
-  outNames.forEach((name, k) => {
+  const oys = d.heads.map((_, k) => (h * (k + 1)) / (d.heads.length + 1));
+  d.heads.forEach((name, k) => {
     ctx.beginPath(); ctx.arc(ox, oys[k], 7, 0, Math.PI * 2);
     ctx.fillStyle = signed(y[k], 0.15 + 0.85 * Math.min(1, Math.abs(y[k]))); ctx.fill();
     ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 1; ctx.stroke();
     ctx.textAlign = 'left'; ctx.fillStyle = '#dfe7ff';
     ctx.fillText(name, ox + 11, oys[k] - 6);
-    addTip(panelTips, ctx, name, ox + 11, oys[k] - 6);
+    const o = nh * nf + 2 * nh + k * (na + 1);
+    const lines = topWeights(d.headInputs.map((n, i) => ({ label: `**${n}**`, w: g[o + i] })));
+    const tipText = [`**${name}** · ${y[k].toFixed(2)} (${y[k] > 0 ? 'yes' : 'no'})`, k === 0 ? 'Splits only with a clean split shot.' : 'Above 0 = presses W.', '', ...lines, `(bias ${g[o + na].toFixed(1)})`].join('\n');
+    panelTips.push({ x: ox - 8, y: oys[k] - 14, w: 60, h: 28, text: tipText });
     ctx.fillStyle = signed(y[k], 0.95);
     ctx.fillText(y[k].toFixed(2), ox + 11, oys[k] + 7);
   });

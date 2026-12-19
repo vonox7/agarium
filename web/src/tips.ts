@@ -27,7 +27,7 @@ const ALGORITHM: Record<string, string> = {
   human: '{human}\nYou, steering with the mouse.',
   field: 'Adds up weighted pulls ({food}, {prey}, {danger}, {wall}…) and moves along the sum.\nStrategies = different weights: {hunter}, {farmer}, {coward}.',
   neural: 'A tiny neural net: **13 inputs → 6 → 4 outputs**.\nReads summed directions, decides where to go, when to split and when to eject.',
-  radar: 'A neural net that sees the screen as **8 directions × 4 senses**: {food}, {threat}, {prey}, {obstacle}.',
+  radar: 'A neural net that sees the screen as **8 directions × 4 senses**: {food}, {threat}, {prey}, {obstacle}.\nOne small net scores **each direction** from what is ahead, beside and behind it; the bot goes the way of the best scores.',
   random: 'Baseline: moves, splits and ejects **at random**.\nThe floor every strategy should beat.',
 };
 
@@ -96,6 +96,8 @@ const TERMS: Record<string, string> = {
   'split attack!': '**Split attack!**\nSplitting to catch a smaller cell.',
   walls: '**walls**\nHow many of the 4 map edges this bot has seen.\nIt only knows walls it has seen.',
   merge: '**merge**\nHow soon this bot’s pieces can merge.\n0 = just split · 1 = ready',
+  'radar hidden': '**Glyph:** how active it is for each of the 8 directions\n(wedge = direction; right = right on screen).\n{+} cyan = active · {-} orange = negative\nThe same neuron, with the same weights, judges every direction.',
+  'direction score': '**Direction scores**\nEach wedge = one direction; brighter = larger share.\nThe bot heads for the share-weighted blend of the directions ({decision} arrow).',
   hidden: '**Hidden neuron**\n**Glyph:** its weights, laid out like the radar.\nRings inside → out: {food} · {threat} · {prey} · {obstacle}\nWedges = 8 directions (right = right on screen).\n{+} cyan = pushes it up · {-} orange = pushes it down\n**Outer ring:** how active it is now.',
   'radar view': '**What it senses now**\n8 directions × 4 rings, inside → out:\n{food} · {threat} · {prey} · {obstacle}\nBrighter = stronger.',
   decision: '{decision} arrow = where it decided to go.',

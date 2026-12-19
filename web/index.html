@@ -137,7 +137,7 @@
     <section data-pane="train" class="labgrid">
       <aside>
         <h3>What to train</h3>
-        <div id="labFrom" class="seg wrap" data-tip="**Starting bot**&#10;Training starts from this strategy's settings and changes them.&#10;Field bots have 14 settings; the nets have 112 and 332 weights."></div>
+        <div id="labFrom" class="seg wrap" data-tip="**Starting bot**&#10;Training starts from this strategy's settings and changes them.&#10;Field bots have 14 settings; neural has 112 weights, radar 122."></div>
         <h3>What counts as good</h3>
         <div id="labWeights" class="weights"></div>
         <p id="labLocked" class="hint hidden">Fixed for this run. Reset to change them.</p>
@@ -162,11 +162,11 @@
         <details class="how">
           <summary>How does training work?</summary>
           <p><b>No backpropagation</b>: a game can't be differentiated, so the trainer <i>estimates</i> which way is better by trying it (an evolution strategy, like OpenAI's 2017 one).</p>
-          <p><b>A generation</b>: the current bot, 12 pairs (24 for neural) of small opposite changes to it (+e and −e), and the unchanged starting bot all play the same games, a few copies each among fixed opponents, each game in its own worker.</p>
+          <p><b>A generation</b>: the current bot, 12 pairs (24 for the nets) of small opposite changes to it (+e and −e), and the unchanged starting bot all play the same games, a few copies each among fixed opponents, each game in its own worker.</p>
           <p><b>The step</b>: the two halves of a pair played the very same games, so comparing them cancels most of the luck. Where +e beat −e, the bot moves a little toward e; adding up all 12 pairs gives the direction to go.</p>
           <p><b>Score</b>: time alive, leaderboard place (1st counts 1, 2nd ½, 3rd ⅓…) and size, mixed by your weights; the starting bot (its average over the run) is 1.0×.</p>
           <p><b>Luck</b>: the place part swings wildly between games (a few seconds at 1st count as much as minutes at 20th). For the direction, each part is ranked within each game instead, so one lucky game can't decide.</p>
-          <p><b>Nets</b>: neural tries changes to all 112 weights (24 pairs). Radar tries 16 symmetric directions (how strongly and at what angle each channel steers, the split unit), because changing single weights breaks its "same rule in every direction" structure. Radar's changes move its score only a few percent, so it gains little: so far, about no change after 150 generations.</p>
+          <p><b>Nets</b>: neural and radar have ~100 weights each and get 24 pairs. Radar scores each of the 8 directions with one small shared net (what is ahead, beside and behind) and blends the best ones, so every weight changes where it goes a little: training improved it by about 16% in 100 generations.</p>
           <p><b>Noise</b>: one generation's score is ±10% luck (the dots show every trial change). The thick line, the average of the last 5 generations, is the real progress.</p>
         </details>
       </aside>

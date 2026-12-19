@@ -103,8 +103,6 @@ pub struct Settings {
     pub lr: f32,
     /// Genes tried per generation (0 = all).
     pub block: usize,
-    /// Search along the algorithm's own directions (radar), not single genes.
-    pub basis: bool,
     /// Rank candidates within each game before averaging (robust to lucky games).
     pub game_ranks: bool,
     pub weights: [f64; 3],
@@ -134,12 +132,11 @@ impl Settings {
             ticks: (minutes * 60.0 * Config::default().tick_rate as f64).clamp(250.0, 25.0 * 3600.0) as u32,
             seed: get(&kv, "seed", 1)?,
             opponents: kv.get("opponents").cloned().unwrap_or_else(|| "hunter:30,farmer:30,coward:20,neural:10,random:10".into()),
-            // Neural searches all its weights (small steps); radar and field
-            // bots a handful of directions.
-            sigma: get(&kv, "sigma", if base.kind == "neural" { 0.015 } else { 0.05 })?,
-            lr: get(&kv, "lr", if base.kind == "neural" { 0.004 } else if base.kind == "radar" { 0.02 } else { 0.015 })?,
+            // Measured on fresh games after 40 generations: field bots, neural
+            // (sensitive, small steps) and radar (shared direction scorer).
+            sigma: get(&kv, "sigma", match base.kind.as_str() { "neural" => 0.015, "radar" => 0.08, _ => 0.05 })?,
+            lr: get(&kv, "lr", match base.kind.as_str() { "neural" => 0.004, "radar" => 0.03, _ => 0.015 })?,
             block: get(&kv, "block", 0usize)?,
-            basis: get(&kv, "basis", 1u8)? != 0,
             game_ranks: get(&kv, "game_ranks", 1u8)? != 0,
             weights: [w("w_alive")?, w("w_place")?, w("w_size")?],
             text: text.to_string(),
@@ -307,8 +304,6 @@ pub struct Trainer {
     v: Vec<f32>,
     results: Vec<Option<Vec<Score>>>,
     pub history: Vec<GenStats>,
-    /// Search directions (unit length, 0..1 units), if not every gene alone.
-    basis: Option<Vec<Vec<f32>>>,
 }
 
 const B1: f32 = 0.9;
@@ -322,16 +317,7 @@ impl Trainer {
         }
         bots::parse_roster(&s.opponents)?;
         let n = genes.len();
-        let basis = if s.basis { bots::search_basis(&s.base.kind) } else { None }.map(|b| {
-            b.into_iter()
-                .map(|d| {
-                    let d: Vec<f32> = d.iter().zip(&genes).map(|(x, ge)| x / (ge.max - ge.min).max(1e-9)).collect();
-                    let len = d.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-9);
-                    d.into_iter().map(|x| x / len).collect()
-                })
-                .collect()
-        });
-        let mut t = Trainer { theta: Vec::new(), m: vec![0.0; n], v: vec![0.0; n], results: vec![None; s.games], generation: 0, history: Vec::new(), genes, s, basis };
+        let mut t = Trainer { theta: Vec::new(), m: vec![0.0; n], v: vec![0.0; n], results: vec![None; s.games], generation: 0, history: Vec::new(), genes, s };
         t.theta = t.scale(&t.s.base.genome);
         Ok(t)
     }
@@ -358,20 +344,6 @@ impl Trainer {
         };
         let n = self.genes.len();
         let pairs = (self.s.pop - 1) / 2;
-        if let Some(basis) = &self.basis {
-            return (0..pairs)
-                .map(|_| {
-                    let mut e = vec![0.0f32; n];
-                    for d in basis {
-                        let z = normal();
-                        for (x, b) in e.iter_mut().zip(d) {
-                            *x += z * b;
-                        }
-                    }
-                    e
-                })
-                .collect();
-        }
         let block = self.block(g);
         (0..pairs)
             .map(|_| {
@@ -500,11 +472,7 @@ impl Trainer {
             }
         }
         let old = self.theta.clone();
-        let dims = match &self.basis {
-            Some(b) => b.len(),
-            None if self.s.block > 0 && self.s.block < self.genes.len() => self.s.block,
-            None => 0,
-        };
+        let dims = if self.s.block > 0 && self.s.block < self.genes.len() { self.s.block } else { 0 };
         if dims > 0 {
             // A few directions: momentum, then a step of fixed length (lr per
             // direction), so it stays within the directions searched.
@@ -617,10 +585,10 @@ impl Trainer {
                         let mut st = tr.s.clone();
                         st.base = Spec { kind: kind.into(), label: label.into(), genome: f32s(g)? };
                         if !st.text.contains("sigma") {
-                            st.sigma = if kind == "neural" { 0.015 } else { 0.05 };
+                            st.sigma = match kind { "neural" => 0.015, "radar" => 0.08, _ => 0.05 };
                         }
                         if !st.text.contains("lr") {
-                            st.lr = if kind == "neural" { 0.004 } else if kind == "radar" { 0.02 } else { 0.015 };
+                            st.lr = match kind { "neural" => 0.004, "radar" => 0.03, _ => 0.015 };
                         }
                         *tr = Trainer::new(st)?;
                     } else {

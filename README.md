@@ -62,7 +62,7 @@ Two separate ideas:
 |---|---|---|
 | `field` | `hunter` (chases prey, splits onto it), `farmer` (eats food, avoids fights), `coward` (flees, hides under viruses) | weighted steering field: food, prey, threat, memory, virus, wall, hide, split-kill; virus shots (eject into a virus until it fires at a big enemy behind it) |
 | `neural` | default weights | tiny MLP 13 → 6 → 4 (move x/y, split, eject) on the summed steering vectors + merge readiness (112 weights) |
-| `radar` | default weights | MLP 36 → 8 → 4 (move x/y, split, eject) on an egocentric radar: 8 directions × {food, threat, prey, obstacle} + size, split shot, cells, merge ready (332 weights) |
+| `radar` | default weights | Egocentric radar (8 directions × {food, threat, prey, obstacle} + size, split shot, cells, merge ready); one shared net (16 → 6 → 1) scores each direction from what is ahead, beside and behind it, and the bot steers along the softmax blend; linear split and eject units (122 weights) |
 | `random` | default | baseline |
 
 `glutton` is accepted as an old name for `farmer`.
@@ -74,7 +74,7 @@ Rosters (custom game): `"200"` (default mix) or `"hunter:40, hunter{prey=6;threa
 The **Training lab** (start screen → *Train a bot*) runs an evolution strategy. A game can't be differentiated,
 so there is no backpropagation; the gradient is *estimated* from games instead:
 
-* **A generation**: the current bot, 12 pairs of small opposite changes to it (+e / −e; 24 pairs for neural)
+* **A generation**: the current bot, 12 pairs of small opposite changes to it (+e / −e; 24 pairs for the nets)
   and the unchanged starting bot all play the same games, a few copies each among fixed opponents, one game per
   worker.
 * **Score**: time alive, leaderboard place (top-heavy: 1st counts 1, 2nd ½, 3rd ⅓…) and size (share of the
@@ -84,23 +84,18 @@ so there is no backpropagation; the gradient is *estimated* from games instead:
   it. Genes are scaled to 0..1 by their ranges. The ranks are taken per score part within each game: the place
   part is extremely heavy-tailed (one game's sd is ~2.3× its mean, vs 0.01 for time alive), so by raw value a
   single lucky game would decide.
-* **Radar** searches 16 symmetric directions (per channel: steering strength and angle; the split unit) instead
-  of 332 single weights, which mostly break its rotational structure and made it drift worse. Its starting weights
-  are small enough that the steering units stay out of tanh saturation (saturated, the direction snapped to 8
-  compass points and weight changes did nothing); that alone made the built-in radar ~8% better.
-* **Open-ended**: no run size; it trains until paused and continues any time, also after a reload (the run is
-  saved in the browser after every generation).
-* The chart shows the current bot relative to the starting bot (1.0× by definition), with a 5-generation trend
-  and every trial change as a dot. The field bots' settings show as a heat strip per generation, the nets as two
-  weight grids (input → hidden, hidden → output), as change since the start or as raw weights.
+* **Radar** is built to be trainable: one small shared net scores each of the 8 directions from 16 features (each
+  channel ahead, beside and behind, plus 4 globals; 6 tanh units, 122 weights in all), and the bot steers along the
+  softmax-weighted blend. The same weights judge every direction, and the blend makes the direction change smoothly
+  with every weight. (The first design summed sectors into x/y through tanh units, which saturated: the direction
+  snapped to compass points, weight changes did nothing, and training only made it worse.)
 
 **Proposing a better built-in**: every 10 generations (and on pause) the current bot plays 24 fresh games
 (seeds never used in training) against the built-in it started from, compared game by game. When it is clearly
 better (≥ +3% and more than 2.5 standard errors above 1.0), *Propose as the new built-in* opens GitHub with a new
 file `crates/bots/presets/<name>/<date>-x<score>.genome` ready to commit as a pull request. `build.rs` embeds the
 newest file per folder as that built-in's genome. With 40 generations in a quick check, hunter reached about
-1.25–1.3× and neural 1.1× the built-in. Radar does not get worse any more but hasn't measurably improved either:
-its trial changes move the score by a few percent, which game luck still drowns out.
+1.25–1.3×, neural 1.1× and radar 1.12× the built-in (radar 1.16× after 100 generations), all on fresh games.
 
 The lab has three tabs:
 

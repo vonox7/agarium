@@ -1,11 +1,19 @@
-//! "Radar" neural net: the view around the bot is split into 8 direction
-//! sectors, each with 4 channels (food, threat, prey, obstacle). That keeps
-//! spatial layout (unlike summed vectors: two threats on opposite sides do
-//! not cancel out) with only 32 inputs, so it stays small enough to evolve
-//! quickly and to draw every unit's receptive field.
+//! "Radar" net: the view around the bot is split into 8 direction sectors,
+//! each with 4 channels (food, threat, prey, obstacle).
 //!
-//! Inputs: 8 sectors x [food, threat, prey, obstacle] + [size, split shot, cells, merge ready].
-//! Network: 36 -> 8 (tanh) -> 4 (tanh): move x, move y, split, eject.
+//! It decides where to go by scoring each of the 8 directions with one small
+//! shared net, then steering along a softmax-weighted blend of them. The net
+//! for direction s sees, per channel, the value straight ahead (sector s),
+//! beside it (s-1 and s+1, summed) and behind it (s+4), plus 4 globals: 16
+//! features -> 6 tanh hidden units -> 1 score. Sharing one net across the
+//! directions makes the bot behave the same in every direction by design,
+//! and blending makes the direction change smoothly with every weight, so
+//! training gets a signal from all of them. (The first radar summed sectors
+//! into x/y through tanh units; those saturated, the direction snapped to 8
+//! compass points and weights barely mattered.)
+//!
+//! Split and eject: one linear unit each, over the globals plus the strongest
+//! prey and threat signal anywhere.
 
 use crate::genome::Gene;
 use crate::senses::Perception;
@@ -16,11 +24,20 @@ use std::fmt::Write;
 pub const SECTORS: usize = 8;
 pub const CHANNELS: [&str; 4] = ["food", "threat", "prey", "obstacle"];
 pub const GLOBALS: [&str; 4] = ["size", "split shot", "cells", "merge ready"];
+/// Sensed values: 8 sectors x 4 channels + globals.
 pub const NI: usize = SECTORS * CHANNELS.len() + GLOBALS.len();
-pub const NH: usize = 8;
-pub const OUTPUTS: [&str; 4] = ["move x", "move y", "split", "eject"];
-pub const NO: usize = OUTPUTS.len();
-pub const N_GENES: usize = NH * NI + NH + NO * NH + NO;
+pub const PLACES: [&str; 3] = ["ahead", "beside", "behind"];
+/// Features of one direction.
+pub const NF: usize = CHANNELS.len() * PLACES.len() + GLOBALS.len();
+pub const NH: usize = 6;
+/// Inputs of the split / eject units: globals + strongest prey + strongest threat.
+pub const NA: usize = GLOBALS.len() + 2;
+pub const HEADS: [&str; 2] = ["split", "eject"];
+/// Layout: W1 (NH x NF), b1 (NH), W2 (NH: hidden -> score), then per head NA weights + bias.
+pub const N_GENES: usize = NH * NF + NH + NH + HEADS.len() * (NA + 1);
+pub const B1: usize = NH * NF;
+pub const W2: usize = B1 + NH;
+pub const HEAD: usize = W2 + NH;
 
 /// Input index of (sector, channel).
 #[inline]
@@ -34,94 +51,140 @@ pub fn sector_angle(s: usize) -> f32 {
     s as f32 * TAU / SECTORS as f32
 }
 
+/// Names of the direction features, in order.
+pub fn feature_names() -> Vec<String> {
+    let mut v: Vec<String> = CHANNELS.iter().flat_map(|c| PLACES.iter().map(move |p| format!("{c} {p}"))).collect();
+    v.extend(GLOBALS.iter().map(|g| g.to_string()));
+    v
+}
+
+/// Names of the split / eject unit inputs.
+pub fn head_input_names() -> Vec<String> {
+    let mut v: Vec<String> = GLOBALS.iter().map(|g| g.to_string()).collect();
+    v.push("most prey".into());
+    v.push("most threat".into());
+    v
+}
+
 pub fn genes() -> Vec<Gene> {
     let d = default_genome();
-    (0..N_GENES).map(|i| Gene::new(&format!("g{i}"), d[i], -4.0, 4.0)).collect()
+    let f = feature_names();
+    let a = head_input_names();
+    (0..N_GENES)
+        .map(|i| {
+            let name = if i < B1 {
+                format!("{} > h{}", f[i % NF], i / NF + 1)
+            } else if i < W2 {
+                format!("bias h{}", i - B1 + 1)
+            } else if i < HEAD {
+                format!("h{} > score", i - W2 + 1)
+            } else {
+                let (k, j) = ((i - HEAD) / (NA + 1), (i - HEAD) % (NA + 1));
+                if j < NA { format!("{} > {}", a[j], HEADS[k]) } else { format!("bias {}", HEADS[k]) }
+            };
+            Gene::new(&name, d[i], -4.0, 4.0)
+        })
+        .collect()
 }
 
-/// Hand-wired start: hidden 0/1 compute the x/y steering as a weighted sum
-/// over sectors (go toward food & prey, away from threats & obstacles),
-/// hidden 2 fires on a clean split shot. Hidden 3..7 start silent.
+/// Hand-wired start: hidden 1 likes food and prey ahead, dislikes threats and
+/// obstacles ahead or beside, and likes a threat behind (running away).
+/// Split whenever there is a clean split shot; never eject. Hidden 2..6 start
+/// silent for training to use.
 pub fn default_genome() -> Vec<f32> {
     let mut g = vec![0.0; N_GENES];
-    // Small enough that the steering units stay in tanh's linear range:
-    // larger weights saturate them, the direction snaps to 8 compass points
-    // and changing a weight changes nothing (untrainable).
-    let weights = [0.075f32, -0.3, 0.15, -0.18]; // food, threat, prey, obstacle
-    for s in 0..SECTORS {
-        let (sin, cos) = sector_angle(s).sin_cos();
-        for (c, w) in weights.iter().enumerate() {
-            g[idx(s, c)] = w * cos; // h0 = x
-            g[NI + idx(s, c)] = w * sin; // h1 = y
-        }
+    let f = |c: usize, p: usize| c * PLACES.len() + p;
+    for (i, w) in [
+        (f(0, 0), 1.0f32),
+        (f(0, 1), 0.3),
+        (f(1, 0), -3.0),
+        (f(1, 1), -1.5),
+        (f(1, 2), 1.0),
+        (f(2, 0), 1.5),
+        (f(3, 0), -2.0),
+        (f(3, 1), -0.5),
+    ] {
+        g[i] = w;
     }
-    g[2 * NI + SECTORS * 4 + 1] = 3.0; // h2 <- split shot
-    let b1 = NH * NI;
-    g[b1 + 2] = -1.5;
-    let w2 = b1 + NH;
-    g[w2] = 2.5;
-    g[w2 + NH + 1] = 2.5;
-    g[w2 + 2 * NH + 2] = 3.0;
-    g[w2 + NO * NH + 2] = -0.5;
-    g[w2 + NO * NH + 3] = -1.0; // eject off, but not on the edge
+    g[W2] = 3.0;
+    g[HEAD + NA] = 0.5; // split bias (split shot gates it)
+    g[HEAD + (NA + 1) + NA] = -1.0; // eject bias: off
     g
-}
-
-/// Directions for training to search along (in gene units): changes that
-/// keep the net's symmetry. Steering is the same rule in every direction, so
-/// random changes to single weights mostly break it; these change how
-/// strongly each channel steers, at what angle (go around instead of straight
-/// toward / away), and the split unit. 16 directions instead of 332 weights.
-pub fn search_basis() -> Vec<Vec<f32>> {
-    let mut out = Vec::new();
-    for c in 0..CHANNELS.len() {
-        for rot in [false, true] {
-            let mut d = vec![0.0f32; N_GENES];
-            for s in 0..SECTORS {
-                let (sin, cos) = sector_angle(s).sin_cos();
-                // Strength: (cos, sin); angle: (-sin, cos).
-                let (dx, dy) = if rot { (-sin, cos) } else { (cos, sin) };
-                d[idx(s, c)] = dx;
-                d[NI + idx(s, c)] = dy;
-            }
-            out.push(d);
-        }
-    }
-    let one = |i: usize| {
-        let mut d = vec![0.0f32; N_GENES];
-        d[i] = 1.0;
-        d
-    };
-    let (b1, w2) = (NH * NI, NH * NI + NH);
-    let b2 = w2 + NO * NH;
-    for k in 0..GLOBALS.len() {
-        out.push(one(2 * NI + SECTORS * CHANNELS.len() + k)); // split unit <- globals
-    }
-    out.push(one(b1 + 2)); // split unit bias
-    out.push(one(b2 + 2)); // split output bias
-    // Steering gain: both outputs together.
-    let mut d = vec![0.0f32; N_GENES];
-    d[w2] = 1.0;
-    d[w2 + NH + 1] = 1.0;
-    out.push(d);
-    // Same for the steering units' biases is not symmetric; skip. Eject threshold:
-    out.push(one(b2 + 3));
-    out
 }
 
 pub struct RadarBot {
     g: Vec<f32>,
     per: Perception,
+    /// Sensed values (8 sectors x 4 channels + globals).
     x: [f32; NI],
-    h: [f32; NH],
-    y: [f32; NO],
+    /// Hidden activations per direction.
+    h: [[f32; NH]; SECTORS],
+    /// Score and softmax share per direction.
+    score: [f32; SECTORS],
+    p: [f32; SECTORS],
+    dir: V2,
+    /// Split and eject unit values.
+    y: [f32; 2],
 }
 
 impl RadarBot {
     pub fn new(genome: &[f32]) -> Self {
         let mut g = genome.to_vec();
         g.resize(N_GENES, 0.0);
-        RadarBot { g, per: Perception::new(5.0), x: [0.0; NI], h: [0.0; NH], y: [0.0; NO] }
+        RadarBot { g, per: Perception::new(5.0), x: [0.0; NI], h: [[0.0; NH]; SECTORS], score: [0.0; SECTORS], p: [0.0; SECTORS], dir: V2::ZERO, y: [0.0; 2] }
+    }
+
+    /// Features of direction `s`.
+    pub fn features(x: &[f32; NI], s: usize) -> [f32; NF] {
+        let mut f = [0.0f32; NF];
+        for c in 0..CHANNELS.len() {
+            f[c * 3] = x[idx(s, c)];
+            f[c * 3 + 1] = x[idx((s + 1) % SECTORS, c)] + x[idx((s + SECTORS - 1) % SECTORS, c)];
+            f[c * 3 + 2] = x[idx((s + SECTORS / 2) % SECTORS, c)];
+        }
+        f[CHANNELS.len() * 3..].copy_from_slice(&x[SECTORS * CHANNELS.len()..]);
+        f
+    }
+
+    fn decide(&mut self) {
+        let g = &self.g;
+        for s in 0..SECTORS {
+            let f = Self::features(&self.x, s);
+            let mut score = 0.0;
+            for j in 0..NH {
+                let mut a = g[B1 + j];
+                for (i, fi) in f.iter().enumerate() {
+                    a += g[j * NF + i] * fi;
+                }
+                let h = a.tanh();
+                self.h[s][j] = h;
+                score += g[W2 + j] * h;
+            }
+            self.score[s] = score;
+        }
+        let max = self.score.iter().cloned().fold(f32::MIN, f32::max);
+        for (p, sc) in self.p.iter_mut().zip(&self.score) {
+            *p = (sc - max).exp();
+        }
+        let sum: f32 = self.p.iter().sum();
+        let mut dir = V2::ZERO;
+        for (s, p) in self.p.iter_mut().enumerate() {
+            *p /= sum;
+            let (sin, cos) = sector_angle(s).sin_cos();
+            dir = dir + V2::new(cos, sin) * *p;
+        }
+        self.dir = dir;
+        let gi = SECTORS * CHANNELS.len();
+        let most = |c: usize| (0..SECTORS).map(|s| self.x[idx(s, c)]).fold(0.0f32, f32::max);
+        let mut a = [0.0f32; NA];
+        a[..GLOBALS.len()].copy_from_slice(&self.x[gi..]);
+        a[GLOBALS.len()] = most(2);
+        a[GLOBALS.len() + 1] = most(1);
+        for (k, y) in self.y.iter_mut().enumerate() {
+            let o = HEAD + k * (NA + 1);
+            let v = g[o + NA] + a.iter().enumerate().map(|(i, ai)| g[o + i] * ai).sum::<f32>();
+            *y = v.tanh();
+        }
     }
 }
 
@@ -213,30 +276,20 @@ impl Agent for RadarBot {
         x[gi + 2] = s.n_cells as f32 / cfg.max_cells as f32;
         x[gi + 3] = o.my_merge_progress();
         self.x = x;
-
-        let g = &self.g;
-        let (b1, w2) = (NH * NI, NH * NI + NH);
-        let b2 = w2 + NO * NH;
-        for h in 0..NH {
-            let mut a = g[b1 + h];
-            for i in 0..NI {
-                a += g[h * NI + i] * self.x[i];
-            }
-            self.h[h] = a.tanh();
-        }
-        for k in 0..NO {
-            let mut a = g[b2 + k];
-            for h in 0..NH {
-                a += g[w2 + k * NH + h] * self.h[h];
-            }
-            self.y[k] = a.tanh();
-        }
-        if self.y[2] > 0.0 && s.split_shot {
+        self.decide();
+        if self.y[0] > 0.0 && s.split_shot {
             return Action::toward(s.prey_pos.unwrap_or(c)).with_split(true);
         }
-        let dir = V2::new(self.y[0], self.y[1]);
-        let dir = if dir.len2() < 1e-4 { s.food.norm_or(V2::new(1.0, 0.0)) } else { dir.norm_or(V2::ZERO) };
-        Action::toward(c + dir * 600.0).with_eject(self.y[3] > 0.0)
+        // The blend can cancel out (equal pulls from opposite sides): then
+        // follow the strongest direction.
+        let dir = if self.dir.len2() < 1e-6 {
+            let best = (0..SECTORS).max_by(|&a, &b| self.p[a].total_cmp(&self.p[b])).unwrap_or(0);
+            let (sin, cos) = sector_angle(best).sin_cos();
+            V2::new(cos, sin)
+        } else {
+            self.dir.norm_or(V2::ZERO)
+        };
+        Action::toward(c + dir * 600.0).with_eject(self.y[1] > 0.0)
     }
 
     fn inspect(&self) -> Option<String> {
@@ -245,17 +298,24 @@ impl Agent for RadarBot {
                 let _ = write!(j, "{}{:.3}", if k > 0 { "," } else { "" }, x);
             }
         };
-        let mut j = format!("{{\"type\":\"radar\",\"sectors\":{SECTORS},\"ni\":{NI},\"nh\":{NH},\"no\":{NO},\"channels\":[");
+        let names = |v: &[String]| v.iter().map(|s| format!("\"{s}\"")).collect::<Vec<_>>().join(",");
+        let mut j = format!("{{\"type\":\"radar\",\"sectors\":{SECTORS},\"nf\":{NF},\"nh\":{NH},\"na\":{NA},\"channels\":[");
         j.push_str(&CHANNELS.iter().map(|s| format!("\"{s}\"")).collect::<Vec<_>>().join(","));
         j.push_str("],\"globals\":[");
         j.push_str(&GLOBALS.iter().map(|s| format!("\"{s}\"")).collect::<Vec<_>>().join(","));
-        j.push_str("],\"outputs\":[");
-        j.push_str(&OUTPUTS.iter().map(|s| format!("\"{s}\"")).collect::<Vec<_>>().join(","));
+        j.push_str("],\"features\":[");
+        j.push_str(&names(&feature_names()));
+        j.push_str("],\"heads\":[\"split\",\"eject\"],\"headInputs\":[");
+        j.push_str(&names(&head_input_names()));
         j.push_str("],\"x\":[");
         list(&mut j, &self.x);
         j.push_str("],\"h\":[");
-        list(&mut j, &self.h);
-        j.push_str("],\"y\":[");
+        list(&mut j, &self.h.concat());
+        j.push_str("],\"score\":[");
+        list(&mut j, &self.score);
+        j.push_str("],\"p\":[");
+        list(&mut j, &self.p);
+        let _ = write!(j, "],\"dir\":[{:.3},{:.3}],\"y\":[", self.dir.x, self.dir.y);
         list(&mut j, &self.y);
         j.push_str("],\"g\":[");
         list(&mut j, &self.g);

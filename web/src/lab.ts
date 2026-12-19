@@ -179,9 +179,8 @@ function kindOf(name: string): string {
 function settingsText(): string {
   return [
     `from = ${prefs.from}`,
-    // Neural searches all its 112 weights: more pairs for a usable direction
-    // estimate. Radar searches 16 symmetric directions, like a field bot.
-    `pairs = ${kindOf(prefs.from) === 'neural' ? PAIRS * 2 : PAIRS}`,
+    // Nets have ~100+ weights: more pairs for a usable direction estimate.
+    `pairs = ${kindOf(prefs.from) === 'field' ? PAIRS : PAIRS * 2}`,
     `games = ${Math.max(4, Math.min(12, prefs.workers))}`,
     `copies = ${COPIES}`,
     `minutes = ${MINUTES}`,
@@ -469,21 +468,26 @@ function genTip(i: number): string {
 
 // ---- genes --------------------------------------------------------------------
 
-const NET_SHAPE: Record<string, { inputs: string[]; groups?: [string, number][]; nh: number; outputs: string[] }> = {
-  neural: {
-    inputs: ['food x', 'food y', 'danger x', 'danger y', 'prey x', 'prey y', 'virus x', 'virus y', 'wall x', 'wall y', 'size', 'split shot', 'merge ready'],
-    nh: 6,
-    outputs: ['move x', 'move y', 'split', 'eject'],
-  },
-  radar: {
-    inputs: [
-      ...['food', 'threat', 'prey', 'obstacle'].flatMap((c) => ['→', '↘', '↓', '↙', '←', '↖', '↑', '↗'].map((d) => `${c} ${d}`)),
-      'size', 'split shot', 'cells', 'merge ready',
-    ],
-    groups: [['food', 8], ['threat', 8], ['prey', 8], ['obstacle', 8], ['globals', 4]],
-    nh: 8,
-    outputs: ['move x', 'move y', 'split', 'eject'],
-  },
+/** A weight matrix inside a net's genome: rows x cols weights (row-major), then optionally one bias per row. */
+interface Grid { title: string; rows: string[]; cols: string[]; groups?: [string, number][]; at: number; bias?: number; rotate?: boolean }
+
+const NEURAL_IN = ['food x', 'food y', 'danger x', 'danger y', 'prey x', 'prey y', 'virus x', 'virus y', 'wall x', 'wall y', 'size', 'split shot', 'merge ready'];
+const OUTS = ['move x', 'move y', 'split', 'eject'];
+const hidden = (n: number) => Array.from({ length: n }, (_, k) => `hidden ${k + 1}`);
+const RADAR_F = ['food', 'threat', 'prey', 'obstacle'].flatMap((c) => ['ahead', 'beside', 'behind'].map((p) => `${c} ${p}`)).concat(['size', 'split shot', 'cells', 'merge ready']);
+const RADAR_H = ['size', 'split shot', 'cells', 'merge ready', 'most prey', 'most threat'];
+
+const NET_SHAPE: Record<string, Grid[]> = {
+  neural: [
+    { title: 'Inputs → hidden neurons', rows: hidden(6), cols: NEURAL_IN, at: 0, bias: 6 * 13, rotate: true },
+    { title: 'Hidden neurons → outputs', rows: OUTS, cols: ['1', '2', '3', '4', '5', '6'], at: 6 * 13 + 6, bias: 6 * 13 + 6 + 4 * 6 },
+  ],
+  radar: [
+    { title: 'What a direction looks like → hidden neurons (shared by all 8 directions)', rows: hidden(6), cols: RADAR_F, groups: [['food', 3], ['threat', 3], ['prey', 3], ['obstacle', 3], ['globals', 4]], at: 0, bias: 96, rotate: true },
+    { title: 'Hidden neurons → direction score', rows: ['score'], cols: ['1', '2', '3', '4', '5', '6'], at: 102 },
+    // Each unit: 6 weights then its bias.
+    { title: 'Split and eject', rows: ['split', 'eject'], cols: [...RADAR_H, 'bias'], at: 108, rotate: true },
+  ],
 };
 
 const isNet = (): boolean => !!state && !!NET_SHAPE[state.kind];
@@ -534,77 +538,69 @@ function drawGenes(): void {
   }
 }
 
-/** The net as two weight matrices (input → hidden, hidden → output) at the selected generation. */
+/** The net as its weight matrices, at the selected generation. */
 function drawNet(c: HTMLCanvasElement): void {
-  const shape = NET_SHAPE[state!.kind];
-  const ni = shape.inputs.length, nh = shape.nh, no = shape.outputs.length;
+  const grids = NET_SHAPE[state!.kind];
   const g = state!.history[selected]?.champ ?? state!.current;
   const start = state!.start;
   const w = c.clientWidth;
-  const left = 96, top = shape.groups ? 34 : 70;
-  const cols = ni + 1;
-  const s = Math.max(6, Math.min(26, Math.floor((w - left - 10) / cols)));
-  const w2top = top + nh * s + 54;
-  const h = w2top + no * s + 12;
+  const left = 96;
+  const maxCols = Math.max(...grids.map((q) => q.cols.length + (q.bias != null ? 1 : 0)));
+  const s = Math.max(8, Math.min(26, Math.floor((w - left - 16) / maxCols)));
+  // Layout pass: heights.
+  const heads = grids.map((q) => (q.groups ? 34 : q.rotate ? 78 : 30));
+  let h = 4;
+  const tops = grids.map((q, k) => { const t = h + heads[k]; h = t + q.rows.length * s + 18; return t; });
   const x = sizeCanvas(c, h);
   cells = [];
   x.font = '11px ui-sans-serif, system-ui, sans-serif';
   const gen = state!.history[selected] ? `after generation ${selected + 1}` : 'now';
   $('#labGenesHint').textContent = netMode === 'change'
-    ? `The net’s ${start.length} weights ${gen}, as two grids. Black = same as the starting bot · cyan = raised · orange = lowered.`
-    : `The net’s ${start.length} weights ${gen}. Cyan = positive (excites) · orange = negative (inhibits) · black = 0 (no connection).`;
-  const color = (i: number) => netMode === 'change' ? diverge((g[i] - start[i]) / 1.5) : diverge(g[i] / 4);
-  const block = (y0: number, rows: number, ncols: number, wIdx: (r: number, k: number) => number, bIdx: (r: number) => number, rowName: (r: number) => string, colName: (k: number) => string) => {
-    for (let r = 0; r < rows; r++) {
+    ? `All ${start.length} weights ${gen}. Black = same as the starting bot · cyan = raised · orange = lowered.`
+    : `All ${start.length} weights ${gen}. Cyan = positive (excites) · orange = negative (inhibits) · black = 0 (no connection).`;
+  const color = (i: number) => (netMode === 'change' ? diverge((g[i] - start[i]) / 1.5) : diverge(g[i] / 4));
+  grids.forEach((q, k) => {
+    const top = tops[k];
+    x.fillStyle = '#dfe7ff';
+    x.textAlign = 'left';
+    x.fillText(q.title, left, top - heads[k] + 12);
+    x.fillStyle = '#8592b8';
+    if (q.groups) {
+      let col = 0;
+      for (const [name, n] of q.groups) {
+        x.textAlign = 'center';
+        x.fillText(name, left + (col + n / 2) * s, top - 6);
+        x.fillRect(left + col * s, top - 3, n * s - 2, 1);
+        col += n;
+      }
+    } else if (q.rotate) {
+      q.cols.forEach((name, i) => {
+        x.save();
+        x.translate(left + i * s + s / 2 + 3, top - 4);
+        x.rotate(-Math.PI / 3);
+        x.textAlign = 'left';
+        x.fillText(name, 0, 0);
+        x.restore();
+      });
+    } else {
+      q.cols.forEach((name, i) => { x.textAlign = 'center'; x.fillText(name, left + i * s + s / 2, top - 6); });
+    }
+    if (q.bias != null) { x.textAlign = 'center'; x.fillText('bias', left + q.cols.length * s + 6 + s / 2, top - 6); }
+    const nc = q.cols.length;
+    q.rows.forEach((row, r) => {
       x.fillStyle = '#8592b8';
       x.textAlign = 'right';
-      x.fillText(rowName(r), left - 8, y0 + r * s + s / 2 + 4);
-      for (let k = 0; k <= ncols; k++) {
-        const gi = k < ncols ? wIdx(r, k) : bIdx(r);
-        const cx = left + k * s + (k === ncols ? 6 : 0);
+      x.fillText(row, left - 8, top + r * s + s / 2 + 4);
+      for (let i = 0; i <= nc; i++) {
+        if (i === nc && q.bias == null) break;
+        const gi = i < nc ? q.at + r * nc + i : q.bias! + r;
+        const cx = left + i * s + (i === nc ? 6 : 0);
         x.fillStyle = color(gi);
-        x.fillRect(cx, y0 + r * s, s - 1, s - 1);
-        cells.push({ x: cx, y: y0 + r * s, s, gene: gi, label: k < ncols ? `${colName(k)} → ${rowName(r)}` : `bias of ${rowName(r)}` });
+        x.fillRect(cx, top + r * s, s - 1, s - 1);
+        cells.push({ x: cx, y: top + r * s, s, gene: gi, label: i < nc ? `${q.cols[i]} → ${row}` : `bias of ${row}` });
       }
-    }
-  };
-  // Input → hidden. Genome layout: W1 (nh × ni), b1 (nh), W2 (no × nh), b2 (no).
-  const hid = (r: number) => `hidden ${r + 1}`;
-  x.fillStyle = '#dfe7ff';
-  x.textAlign = 'left';
-  x.fillText('Inputs → hidden neurons', left, top - (shape.groups ? 22 : 58));
-  x.fillStyle = '#8592b8';
-  if (shape.groups) {
-    let k = 0;
-    for (const [name, n] of shape.groups) {
-      x.textAlign = 'center';
-      x.fillText(name, left + (k + n / 2) * s, top - 6);
-      x.fillRect(left + k * s, top - 3, n * s - 2, 1);
-      k += n;
-    }
-  } else {
-    // Rotated input names.
-    shape.inputs.forEach((name, k) => {
-      x.save();
-      x.translate(left + k * s + s / 2 + 3, top - 4);
-      x.rotate(-Math.PI / 3);
-      x.textAlign = 'left';
-      x.fillText(name, 0, 0);
-      x.restore();
     });
-  }
-  x.textAlign = 'center';
-  x.fillText('bias', left + ni * s + 6 + s / 2, top - 6);
-  block(top, nh, ni, (r, k) => r * ni + k, (r) => nh * ni + r, hid, (k) => shape.inputs[k]);
-  // Hidden → output.
-  const w2 = nh * ni + nh;
-  x.fillStyle = '#dfe7ff';
-  x.textAlign = 'left';
-  x.fillText('Hidden neurons → outputs', left, w2top - 26);
-  x.fillStyle = '#8592b8';
-  for (let k = 0; k < nh; k++) { x.textAlign = 'center'; x.fillText(String(k + 1), left + k * s + s / 2, w2top - 6); }
-  x.fillText('bias', left + nh * s + 6 + s / 2, w2top - 6);
-  block(w2top, no, nh, (r, k) => w2 + r * nh + k, (r) => w2 + no * nh + r, (r) => shape.outputs[r], (k) => hid(k));
+  });
 }
 
 /** Change: orange (lower) → black (same) → cyan (higher); t in -1..1. */

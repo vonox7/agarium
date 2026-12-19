@@ -69,12 +69,6 @@ fn defaults(kind: &str) -> Vec<f32> {
 
 include!(concat!(env!("OUT_DIR"), "/tuned.rs"));
 
-/// Directions training searches along for this kind, if not every gene on
-/// its own (see `radar::search_basis`).
-pub fn search_basis(kind: &str) -> Option<Vec<Vec<f32>>> {
-    (kind == "radar").then(radar::search_basis)
-}
-
 /// A strategy by name: tuned built-in (presets/ folder), hand-made built-in,
 /// or one of the user's.
 pub fn preset(name: &str) -> Option<Spec> {
@@ -115,7 +109,10 @@ pub fn builtin(name: &str) -> Option<Spec> {
 pub fn upgrade_genome(kind: &str, g: Vec<f32>) -> Vec<f32> {
     let (ni, nh, no) = match kind {
         "neural" => (neural::NI, neural::NH, neural::NO),
-        "radar" => (radar::NI, radar::NH, radar::NO),
+        // The radar was redesigned (direction scorer); genomes of the old
+        // design don't map onto it, so they start over from the default.
+        "radar" if g.len() == radar::N_GENES => return g,
+        "radar" => return radar::default_genome(),
         _ => return g,
     };
     let full = nh * ni + nh + no * nh + no;

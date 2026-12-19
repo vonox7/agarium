@@ -46,9 +46,12 @@ fn roster_specs_parse() {
 
 #[test]
 fn old_net_genomes_upgrade_without_changing_behaviour() {
-    for kind in ["neural", "radar"] {
+    // Genomes of the first radar design (332 weights) start over from the default.
+    let old_radar = vec![0.1f32; 332];
+    assert_eq!(bots::upgrade_genome("radar", old_radar), bots::radar::default_genome());
+    for kind in ["neural"] {
         let new = bots::preset(kind).unwrap().genome;
-        let (ni, nh) = if kind == "neural" { (bots::neural::NI, bots::neural::NH) } else { (bots::radar::NI, bots::radar::NH) };
+        let (ni, nh) = (bots::neural::NI, bots::neural::NH);
         // Drop the last input column to fake a genome saved before it existed.
         let mut old = Vec::new();
         for h in 0..nh {
@@ -104,10 +107,9 @@ fn bot_match_continues_live_and_still_replays() {
 
 #[test]
 fn old_net_genomes_without_eject_output_upgrade_silently() {
-    for kind in ["neural", "radar"] {
+    for kind in ["neural"] {
         let new = bots::preset(kind).unwrap().genome;
-        let (ni, nh, no) =
-            if kind == "neural" { (bots::neural::NI, bots::neural::NH, bots::neural::NO) } else { (bots::radar::NI, bots::radar::NH, bots::radar::NO) };
+        let (ni, nh, no) = (bots::neural::NI, bots::neural::NH, bots::neural::NO);
         // Drop the last output (its weight row and its bias) = a genome from before "eject".
         let w2 = nh * ni + nh;
         let mut old = new[..w2 + (no - 1) * nh].to_vec();
