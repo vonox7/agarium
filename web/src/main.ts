@@ -43,7 +43,7 @@ const pool = new Pool(Math.max(1, Pool.cores() - 1));
 async function boot(): Promise<void> {
   initTips();
   let mem: WebAssembly.Memory | undefined;
-  const { instance } = await WebAssembly.instantiateStreaming(fetch('agarium.wasm'), {
+  const { instance } = await WebAssembly.instantiateStreaming(fetch(`agarium.wasm?v=${BUILD_ID}`), {
     env: { js_log: (p: number, n: number) => console.log(dec.decode(new Uint8Array(mem!.buffer, p, n))) },
   });
   W = instance.exports as unknown as AgariumExports;

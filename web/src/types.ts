@@ -1,6 +1,11 @@
 // Types for the wasm module's raw exports and the JSON it produces.
 // Keep in sync with crates/web/src/lib.rs and crates/replay/src/analysis.rs.
 
+declare global {
+  /** Set by build.sh: appended to the worker and wasm URLs so a deploy never mixes versions. */
+  const BUILD_ID: string;
+}
+
 /** Pointers are byte offsets into `memory`; strings/JSON come back via `out_ptr()` + returned length. */
 export interface AgariumExports {
   memory: WebAssembly.Memory;

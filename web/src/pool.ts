@@ -74,7 +74,7 @@ export class Pool {
     while (this.queue.length && (low || !this.queue[0].low)) {
       let slot = this.slots.find((s) => !s.busy);
       if (!slot && this.slots.length < this.size) {
-        slot = { w: new Worker('worker.js', { type: 'module' }), busy: null };
+        slot = { w: new Worker(`worker.js?v=${BUILD_ID}`, { type: 'module' }), busy: null };
         const s = slot;
         s.w.onmessage = (e: MessageEvent<WorkerResult>) => this.done(s, e.data);
         s.w.onerror = (e) => this.done(s, { id: 0, ok: false, error: e.message || 'worker failed' });

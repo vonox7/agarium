@@ -15,7 +15,7 @@ let strategies = '';
 function load(): Promise<AgariumExports> {
   ready ??= (async () => {
     let mem: WebAssembly.Memory | undefined;
-    const { instance } = await WebAssembly.instantiateStreaming(fetch('agarium.wasm'), {
+    const { instance } = await WebAssembly.instantiateStreaming(fetch(`agarium.wasm?v=${BUILD_ID}`), {
       env: { js_log: (p: number, n: number) => console.log(dec.decode(new Uint8Array(mem!.buffer, p, n))) },
     });
     const W = instance.exports as unknown as AgariumExports;

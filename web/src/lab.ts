@@ -97,6 +97,8 @@ let unitOps: ({ op: 'add' } | { op: 'prune'; j: number })[] = [];
 /** A probe (measuring the hidden units in play) is running; another one is wanted after it. */
 let probing = false;
 let probeAgain = false;
+/** Why the last probe failed, if it did (shown instead of the effects). */
+let probeError = '';
 
 const prefs = {
   from: 'hunter',
@@ -723,7 +725,7 @@ function renderUnits(): void {
     return `<div class="u"><span class="n">h${j + 1}</span><span class="b" data-tip="**Effect of h${j + 1}**\nHow much it moves what it feeds, measured in play: how much its output varies${state!.kind === 'radar' ? ' between the 8 directions' : ''}, times its outgoing weight${state!.kind === 'radar' ? '' : 's'}.\nNear 0 = it acts like a constant: safe to prune.">${bar}</span><span class="v">${val}</span>${btn}</div>`;
   }).join('');
   const free = act.length - on - queuedAdds;
-  const measured = probing ? 'measuring…' : eff ? `measured in play after generation ${eff.gen}` : 'not measured yet';
+  const measured = probeError ? `could not be measured (${esc(probeError)})` : probing ? 'measuring…' : eff ? `measured in play after generation ${eff.gen}` : 'not measured yet';
   el.innerHTML = `
     <div class="k">Hidden units · training ${on} of ${act.length} (${state.genes.length - (act.length - on) * unitGenes()} of ${state.genes.length} weights)</div>
     <div class="ul">${rows}</div>
@@ -775,9 +777,13 @@ async function probe(): Promise<void> {
     const r = await H.pool.run({ type: 'probe', job }, true);
     if (id !== runId) return;
     input(r.text!);
-    if (H.W.train_set_effects() > 0) { refresh(); persistRun(); }
+    const s = H.W.train_set_effects();
+    if (s < 0) throw new Error(out(-s));
+    probeError = '';
+    refresh();
+    persistRun();
   } catch (e) {
-    console.warn('probe failed:', e);
+    if (id === runId) probeError = e instanceof Error ? e.message : String(e);
   } finally {
     if (id === runId) {
       probing = false;
