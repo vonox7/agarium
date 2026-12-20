@@ -129,9 +129,26 @@ is judged in a crowd that drifts with training. That number is noisy and runs lo
 while the fresh test showed 1.37×).
 
 **Going back**: the evolution strategy never undoes a step, so a run of unlucky steps can make the bot worse.
-When a test is more than 2 combined standard errors below the best test so far, training goes back to that
-generation's bot (`Trainer::revert_to`, momentum dropped) and continues from there. The baseline counts as 1.0,
-so a bad first stretch goes back to the starting bot.
+The best of many noisy tests is mostly a lucky one, so going back compares smoothed values: each earlier test
+averaged with its neighbors, the current bot by its last two tests. When those are more than 2.5 combined
+standard errors below the best, training goes back to that generation's bot (`Trainer::revert_to`, momentum
+dropped, its hidden units restored) and continues from there. The baseline counts as exactly 1.0, so a bad first
+stretch goes back to the starting bot. (Before this, comparing one test with the single best test sent runs back
+every 30 or so generations for nothing.)
+
+**Signal**: each generation the games are split into even and odd halves, and the cosine between the two
+directions they give is stored (`agree`). Near 0, the step follows game luck. Measured split-half (24 games):
+untuned hunter at sigma 0.05 gives +0.79; the tuned coward at 0.05 gives -0.22 (no signal: it sits at an
+optimum, small changes barely matter) but +0.63 at 0.3; neural gives +0.57 at its start but -0.10 after 60
+generations at 0.015 (+0.85 at 0.05). With `auto_sigma` (the lab's default), the trial size grows 1.3x
+every 5 generations while the average agreement is below 0.15 and shrinks 0.85x above 0.5, within 0.5x..8x the
+setting. It is stored per generation, so older generations replay exactly.
+
+**Neural does not improve** (measured natively, 80 generations, 48 fresh test games): 0.96-1.03x the hand-wired
+start, before and after the speed-ups, at sigma 0.015 or 0.05 and 1x or 3x the step size. Its score inside the
+training games does not rise either (hunter's does: 0.91 to 1.10x the opponents, 1.49x in the fresh test). So
+training does not chase something that fails in fresh games: nothing better is near the hand-wired weights. Its
+inputs are the field bot's summed steering vectors, so the net can do little a field bot can't.
 
 **Cliffs**: neural's split unit used to sit just below its threshold; +0.08 on one bias (2–3 steps) switched on
 "split whenever prey is near" and cost 15% (0.85× in fresh games), which is what the first generations kept

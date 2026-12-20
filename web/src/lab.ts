@@ -29,8 +29,8 @@ const PART_TIPS = [
   '**Size**\nMass as a share of the current leader’s mass, sampled every second: 100% = it is the leader.',
 ];
 const C = { test: '#ffd24f', good: '#5ee08a', grid: 'rgba(120,150,220,.14)' };
-/** Roll back when a test is this many combined standard errors below the best test so far. */
-const REVERT_Z = 2;
+/** Roll back when the current bot's tests are this many combined standard errors below the best bot's (see maybeRevert). */
+const REVERT_Z = 2.5;
 /** A run's fixed shape: center + 12 pairs of trial changes (24 for nets), 2-minute games.
  *  Copies per candidate and the opponents are set by the trainer: bots under test are
  *  ~25% of each game, the rest is the normal bot mix. */
@@ -71,7 +71,7 @@ interface Test {
   cur?: number[]; start?: number[];
   /** Per part: current / starting bot (relative to the average player, averaged over the games). */
   part?: number[];
-  /** Clearly worse than the best test so far, so training went back to that generation's bot. */
+  /** With the test before, clearly worse than the best bot so far, so training went back to that generation's bot. */
   revertedTo?: number;
   /** Already compared with the best test (for going back). */
   checked?: boolean;
@@ -104,9 +104,10 @@ const prefs = {
   from: 'hunter',
   w: [1, 1, 1] as [number, number, number],
   workers: small() ? 2 : Math.max(1, Pool.cores() - 1),
+  autoSigma: true,
   ...JSON.parse(localStorage.getItem('lab') ?? '{}'),
 };
-const savePrefs = () => localStorage.setItem('lab', JSON.stringify({ from: prefs.from, w: prefs.w, workers: prefs.workers }));
+const savePrefs = () => localStorage.setItem('lab', JSON.stringify({ from: prefs.from, w: prefs.w, workers: prefs.workers, autoSigma: prefs.autoSigma }));
 
 function out(n: number): string {
   return dec.decode(new Uint8Array(H.W.memory.buffer, H.W.out_ptr(), n));
@@ -132,6 +133,9 @@ export function initLab(hooks: LabHooks): void {
   sliders.oninput = (e) => {
     const i = e.target as HTMLInputElement;
     if (i.dataset.w && !state) { prefs.w[+i.dataset.w] = +i.value; savePrefs(); syncForm(); }
+  };
+  $<HTMLInputElement>('#labAutoSigma').onchange = (e) => {
+    if (!state) { prefs.autoSigma = (e.target as HTMLInputElement).checked; savePrefs(); syncForm(); }
   };
   const workers = $<HTMLInputElement>('#labWorkers');
   workers.max = String(Pool.cores());
@@ -260,6 +264,7 @@ function settingsText(): string {
     `w_alive = ${prefs.w[0]}`,
     `w_place = ${prefs.w[1]}`,
     `w_size = ${prefs.w[2]}`,
+    `auto_sigma = ${prefs.autoSigma ? 1 : 0}`,
   ].join('\n');
 }
 
@@ -412,6 +417,9 @@ function syncForm(): void {
     i.disabled = locked;
     i.nextElementSibling!.textContent = `×${(+i.value).toFixed(1)}`;
   }
+  const auto = $<HTMLInputElement>('#labAutoSigma');
+  auto.checked = state ? state.autoSigma : prefs.autoSigma;
+  auto.disabled = locked;
   $('#labLocked').classList.toggle('hidden', !locked);
   const workers = $<HTMLInputElement>('#labWorkers');
   workers.value = String(prefs.workers);
@@ -433,6 +441,16 @@ function syncForm(): void {
   H.status(card);
 }
 
+const SIGNAL_TIP = '**Signal**\nEach generation, the games are split in two halves, and each half gives its own direction for the next step. Signal = how much they agree (1 = the same, 0 = unrelated), averaged over the last 5 generations.\nNear 0 = the steps follow game luck, not a real improvement: training is not getting anywhere.\nWith the automatic trial size, weak signal makes the trial changes bigger (they then stand out from the luck), clear signal makes them a little smaller.';
+
+/** How much recent generations' game halves agreed on the direction, or null. */
+function signal(): { a: number; label: string; cls: string } | null {
+  const xs = (state?.history ?? []).slice(-5).map((h) => h.agree).filter((v): v is number => v != null);
+  if (!xs.length || !state) return null;
+  const a = xs.reduce((p, v) => p + v, 0) / xs.length;
+  return a >= state.agreeHigh ? { a, label: 'clear', cls: 'up' } : a >= state.agreeLow ? { a, label: 'weak', cls: '' } : { a, label: 'mostly luck', cls: 'down' };
+}
+
 function statusHtml(): string {
   const ms = gameMs.length ? gameMs.reduce((a, b) => a + b) / gameMs.length : 0;
   const games = state?.games ?? Math.max(4, Math.min(12, prefs.workers));
@@ -444,6 +462,8 @@ function statusHtml(): string {
   const parts = [`Generation <b>${state.gen + (running ? 1 : 0)}</b>`, `${fmtDur(now)} so far`];
   if (genSecs) parts.push(`~${genSecs.toFixed(1)} s per generation`);
   if (speed) parts.push(speed);
+  const sg = signal();
+  if (sg) parts.push(`<span data-tip="${esc(SIGNAL_TIP)}">signal <b class="${sg.cls}">${sg.a.toFixed(2)} ${sg.label}</b>${state.autoSigma ? ` · trial size ${state.sigma.toFixed(3)}` : ''}</span>`);
   return parts.join(' · ');
 }
 
@@ -609,11 +629,12 @@ function genTip(g: number): string {
       const e = [...t.each].sort((a, b) => a - b);
       lines.push(`Better in ${e.filter((v) => v > 1).length} of ${e.length} games · single games from ${e[0].toFixed(2)}× to ${e[e.length - 1].toFixed(2)}× (the dots)`);
     }
-    if (t.revertedTo != null) lines.push(`Clearly worse than the best test so far, so training **went back** to ${t.revertedTo ? `the bot of generation ${t.revertedTo}` : 'the starting bot'}.`);
+    if (t.revertedTo != null) lines.push(`Clearly worse than the best bot so far, so training **went back** to ${t.revertedTo ? `the bot of generation ${t.revertedTo}` : 'the starting bot'}.`);
   } else if (g > 0) lines.push(`Not tested (every ${TEST_EVERY} generations).`);
   const h = state!.history[g - 1];
   if (h) {
     lines.push(`It moved ${(h.step * 100).toFixed(2)}% of the gene ranges after this generation.`);
+    if (h.agree != null) lines.push(`Its two game halves agreed on the direction: ${h.agree.toFixed(2)} (1 = same, 0 = luck) · trial size ${h.sigma.toFixed(3)}`);
     lines.push('**Click** for the details and its games.');
   }
   return lines.join('\n');
@@ -850,7 +871,7 @@ function renderGen(): void {
       <td>${raw(k, t.start![k])}</td><td>${raw(k, t.cur![k])}</td><td class="${t.part![k] >= 1 ? 'up' : 'down'}">${pct(t.part![k])}</td></tr>`).join('');
     table = `<table class="labparts"><tr><th></th><th>Starting bot</th><th>Current bot</th><th>Change</th></tr>${rows}
       <tr class="tot"><td>Score</td><td>1.00×</td><td>${t.ratio.toFixed(2)}× ± ${t.se.toFixed(2)}</td><td class="${t.ratio >= 1 ? 'up' : 'down'}">${pct(t.ratio)}</td></tr></table>
-      <p class="hint">Test after generation ${t.gen}${t.gen !== gen ? ` (the last one up to ${gen})` : ''}: ${t.games} fresh games, 20 of each bot (one life each) among 120 bots of the default mix.${t.revertedTo != null ? ` This test was clearly worse than the best one, so training went back to ${t.revertedTo ? `the bot of generation ${t.revertedTo}` : 'the starting bot'}.` : ''}</p>`;
+      <p class="hint">Test after generation ${t.gen}${t.gen !== gen ? ` (the last one up to ${gen})` : ''}: ${t.games} fresh games, 20 of each bot (one life each) among 120 bots of the default mix.${t.revertedTo != null ? ` This test and the one before were clearly worse than the best bot so far, so training went back to ${t.revertedTo ? `the bot of generation ${t.revertedTo}` : 'the starting bot'}.` : ''}</p>`;
   } else if (t) {
     table = `<p class="hint">Test after generation ${t.gen}: <b>${t.ratio.toFixed(2)}× ± ${t.se.toFixed(2)}</b> the starting bot over ${t.games} fresh games.</p>`;
   }
@@ -964,17 +985,33 @@ async function runTest(): Promise<string> {
 }
 
 /** Training never undoes a step by itself, and a run of unlucky steps can make
- *  the bot worse. When the newest test is clearly below the best one so far
- *  (more than REVERT_Z combined standard errors), go back to that bot. */
+ *  the bot worse. Then go back to the best bot so far, but only when that is
+ *  clear: the best of many noisy tests is mostly a lucky one, so each test is
+ *  judged with its neighbors (average of the tests before and after it), the
+ *  current bot by its last two tests, and the gap must exceed REVERT_Z
+ *  combined standard errors. */
 function maybeRevert(): void {
   const t = latest();
   if (!state || !t || t.gen === 0 || t.revertedTo != null) return;
-  // The baseline counts too (as exactly 1.0, the starting bot): a bad first
-  // stretch goes back to the start instead of being kept.
-  const best = tests.filter((o) => o.gen < t.gen).reduce<Test | null>((b, o) => (!b || level(o) > level(b) ? o : b), null);
-  if (!best || level(best) - t.ratio <= REVERT_Z * Math.hypot(best.gen === 0 ? 0 : best.se, t.se)) return;
-  if (H.W.train_revert(best.gen) < 0) return;
-  t.revertedTo = best.gen;
+  // The current bot: the tests since the last rollback, at most the last two.
+  let lastBack = -1;
+  tests.forEach((o, i) => { if (o.revertedTo != null) lastBack = i; });
+  const mine = tests.slice(lastBack + 1).filter((o) => o.gen > 0).slice(-2);
+  if (mine.length < 2) return;
+  const pool = (xs: Test[]) => ({ v: xs.reduce((a, o) => a + o.ratio, 0) / xs.length, se: Math.hypot(...xs.map((o) => o.se)) / xs.length });
+  const now = pool(mine);
+  // Earlier bots, each with its neighbors. The baseline is exactly 1.0 (the
+  // starting bot), so a bad first stretch still goes back to the start.
+  let best: { gen: number; v: number; se: number } | null = null;
+  tests.forEach((o, i) => {
+    if (o.gen >= mine[0].gen) return;
+    const e = o.gen === 0 ? { v: 1, se: 0 } : pool([tests[i - 1], o, tests[i + 1]].filter((x) => x && x.gen > 0 && x.gen < mine[0].gen));
+    if (!best || e.v > best.v) best = { gen: o.gen, ...e };
+  });
+  const b = best as { gen: number; v: number; se: number } | null;
+  if (!b || b.v - now.v <= REVERT_Z * Math.hypot(b.se, now.se)) return;
+  if (H.W.train_revert(b.gen) < 0) return;
+  t.revertedTo = b.gen;
   unitOps = []; // asked for on the bot that was just dropped
   refresh();
   persistRun();

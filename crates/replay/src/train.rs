@@ -116,6 +116,8 @@ pub struct Settings {
     pub opponents: String,
     /// Size of the trial changes and of the update steps, in 0..1 gene units.
     pub sigma: f32,
+    /// Adapt the trial size to how clear the direction is (see `Trainer::adapt_sigma`).
+    pub auto_sigma: bool,
     pub lr: f32,
     /// Genes tried per generation (0 = all).
     pub block: usize,
@@ -159,6 +161,7 @@ impl Settings {
             sigma: get(&kv, "sigma", match base.kind.as_str() { "neural" => 0.015, "radar" => 0.08, _ => 0.05 })?,
             lr: get(&kv, "lr", match base.kind.as_str() { "neural" => 0.004, "radar" => 0.03, _ => 0.015 })?,
             block: get(&kv, "block", 0usize)?,
+            auto_sigma: get(&kv, "auto_sigma", 0u8)? != 0,
             game_ranks: get(&kv, "game_ranks", 1u8)? != 0,
             weights: [w("w_alive")?, w("w_place")?, w("w_size")?],
             text: text.to_string(),
@@ -320,6 +323,11 @@ pub struct GenStats {
     pub totals: Vec<f64>,
     /// Hidden units trained this generation.
     pub active: Vec<bool>,
+    /// Cosine between the directions from the even and the odd games
+    /// (1 = same direction, 0 = unrelated: luck). NaN if unknown.
+    pub agree: f64,
+    /// Size of the trial changes this generation.
+    pub sigma: f32,
 }
 
 pub struct Trainer {
@@ -337,6 +345,20 @@ pub struct Trainer {
     pub active: Vec<bool>,
     /// Last measured effect of each hidden unit: (generation, (effect, average output) per unit).
     effects: Option<(u32, Vec<(f32, f32)>)>,
+    /// Size of the trial changes now (the setting, or adapted: `auto_sigma`).
+    sigma: f32,
+}
+
+/// Average agreement (cosine between the directions of the two game halves)
+/// below which the trial changes grow, and above which they shrink.
+pub const AGREE_LOW: f64 = 0.15;
+pub const AGREE_HIGH: f64 = 0.5;
+
+fn cosine(a: &[f32], b: &[f32]) -> f64 {
+    let dot: f64 = a.iter().zip(b).map(|(x, y)| *x as f64 * *y as f64).sum();
+    let na: f64 = a.iter().map(|x| (*x as f64).powi(2)).sum::<f64>().sqrt();
+    let nb: f64 = b.iter().map(|x| (*x as f64).powi(2)).sum::<f64>().sqrt();
+    if na * nb > 0.0 { dot / (na * nb) } else { f64::NAN }
 }
 
 const B1: f32 = 0.9;
@@ -350,7 +372,7 @@ impl Trainer {
         }
         bots::parse_roster(&s.opponents)?;
         let n = genes.len();
-        let mut t = Trainer { theta: Vec::new(), m: vec![0.0; n], v: vec![0.0; n], results: vec![None; s.games], generation: 0, history: Vec::new(), genes, active: bots::units::initial(&s.base.kind, &s.base.genome), effects: None, s };
+        let mut t = Trainer { theta: Vec::new(), m: vec![0.0; n], v: vec![0.0; n], results: vec![None; s.games], generation: 0, history: Vec::new(), genes, active: bots::units::initial(&s.base.kind, &s.base.genome), effects: None, sigma: s.sigma, s };
         t.theta = t.scale(&t.s.base.genome);
         Ok(t)
     }
@@ -369,6 +391,11 @@ impl Trainer {
     /// Hidden units trained in generation `g`.
     fn active_at(&self, g: u32) -> &[bool] {
         if g == self.generation { &self.active } else { self.history.get(g as usize).map_or(&self.active, |h| &h.active) }
+    }
+
+    /// Size of the trial changes in generation `g`.
+    fn sigma_at(&self, g: u32) -> f32 {
+        if g == self.generation { self.sigma } else { self.history.get(g as usize).map_or(self.sigma, |h| h.sigma) }
     }
 
     /// Genes generation `g` may change: all but those of inactive hidden units.
@@ -423,7 +450,7 @@ impl Trainer {
     /// Candidates of generation `g` (center, then +e/-e pairs), as genomes.
     fn candidates(&self, g: u32) -> Option<Vec<Vec<f32>>> {
         let theta = if g == self.generation { &self.theta } else { &self.history.get(g as usize)?.theta };
-        let sg = self.s.sigma;
+        let sg = self.sigma_at(g);
         let mut out = vec![self.unscale(theta)];
         for e in self.noise(g) {
             for sign in [1.0f32, -1.0] {
@@ -463,6 +490,57 @@ impl Trainer {
         Ok(true)
     }
 
+    /// Direction estimate from some games of the current generation: sum over
+    /// pairs of (rank(+e) - rank(-e)) * e.
+    fn direction(&self, games: &[&Vec<Score>]) -> Vec<f32> {
+        let n = self.s.pop;
+        let w = self.s.weights;
+        let trials: Vec<usize> = (1..n).collect();
+        // Centered ranks of the trial changes (index 1..n): -0.5 (worst) .. +0.5 (best).
+        let centered = |v: &dyn Fn(usize) -> f64| {
+            let mut order = trials.clone();
+            order.sort_by(|&a, &b| v(a).total_cmp(&v(b)));
+            let mut r = vec![0.0f32; n];
+            for (k, &i) in order.iter().enumerate() {
+                r[i] = k as f32 / (trials.len() - 1).max(1) as f32 - 0.5;
+            }
+            r
+        };
+        let ng = games.len().max(1) as f32;
+        // For the direction, each score part is ranked within each game, then
+        // mixed by the weights: the place part swings wildly (a few seconds
+        // at 1st count as much as minutes at 20th), so by its raw value one
+        // lucky game would decide; by rank it is one vote among many.
+        let mut rank = vec![0.0f32; n];
+        if self.s.game_ranks {
+            let wsum: f64 = w.iter().sum::<f64>().max(1e-9);
+            for g in games {
+                for k in 0..3 {
+                    if w[k] <= 0.0 {
+                        continue;
+                    }
+                    let r = centered(&|i| g[i].rel[k]);
+                    for (a, b) in rank.iter_mut().zip(&r) {
+                        *a += b * (w[k] / wsum) as f32 / ng;
+                    }
+                }
+            }
+        } else {
+            let fit = |i: usize| games.iter().map(|g| g[i].total(w)).sum::<f64>();
+            rank = centered(&fit);
+        }
+        let eps = self.noise(self.generation);
+        let k = eps.len() as f32;
+        let mut grad = vec![0.0f32; self.genes.len()];
+        for (p, e) in eps.iter().enumerate() {
+            let d = rank[1 + 2 * p] - rank[2 + 2 * p];
+            for (g, x) in grad.iter_mut().zip(e) {
+                *g += d * x / (k * self.sigma);
+            }
+        }
+        grad
+    }
+
     fn finish_generation(&mut self) {
         let n = self.s.pop;
         let w = self.s.weights;
@@ -475,47 +553,17 @@ impl Trainer {
         }
         let fit: Vec<f64> = avg[..n].iter().map(|s| s.total(w)).collect();
         let trials: Vec<usize> = (1..n).collect();
-        // Centered ranks of the trial changes (index 1..n): -0.5 (worst) .. +0.5 (best).
-        let centered = |v: &dyn Fn(usize) -> f64| {
-            let mut order = trials.clone();
-            order.sort_by(|&a, &b| v(a).total_cmp(&v(b)));
-            let mut r = vec![0.0f32; n];
-            for (k, &i) in order.iter().enumerate() {
-                r[i] = k as f32 / (trials.len() - 1).max(1) as f32 - 0.5;
-            }
-            r
-        };
-        // For the direction, each score part is ranked within each game, then
-        // mixed by the weights: the place part swings wildly (a few seconds
-        // at 1st count as much as minutes at 20th), so by its raw value one
-        // lucky game would decide; by rank it is one vote among many.
-        let mut rank = vec![0.0f32; n];
-        if self.s.game_ranks {
-            let wsum: f64 = w.iter().sum::<f64>().max(1e-9);
-            for g in games.iter().flatten() {
-                for k in 0..3 {
-                    if w[k] <= 0.0 {
-                        continue;
-                    }
-                    let r = centered(&|i| g[i].rel[k]);
-                    for (a, b) in rank.iter_mut().zip(&r) {
-                        *a += b * (w[k] / wsum) as f32 / self.s.games as f32;
-                    }
-                }
-            }
+        let all: Vec<&Vec<Score>> = games.iter().flatten().collect();
+        let grad = self.direction(&all);
+        // Signal check: do the even and the odd games point the same way?
+        // Near 0 = this generation's direction is mostly game luck.
+        let agree = if all.len() >= 2 {
+            let (a, b): (Vec<_>, Vec<_>) = all.iter().enumerate().partition(|(i, _)| i % 2 == 0);
+            let half = |v: Vec<(usize, &&Vec<Score>)>| self.direction(&v.into_iter().map(|x| *x.1).collect::<Vec<_>>());
+            cosine(&half(a), &half(b))
         } else {
-            rank = centered(&|i| fit[i]);
-        }
-        // Gradient estimate: sum over pairs of (rank(+e) - rank(-e)) * e.
-        let eps = self.noise(self.generation);
-        let k = eps.len() as f32;
-        let mut grad = vec![0.0f32; self.genes.len()];
-        for (p, e) in eps.iter().enumerate() {
-            let d = rank[1 + 2 * p] - rank[2 + 2 * p];
-            for (g, x) in grad.iter_mut().zip(e) {
-                *g += d * x / (k * self.s.sigma);
-            }
-        }
+            f64::NAN
+        };
         let old = self.theta.clone();
         let train = self.trainable(self.generation);
         let dims = if self.s.block > 0 && self.s.block < train.len() { self.s.block } else { 0 };
@@ -563,8 +611,13 @@ impl Trainer {
             step,
             totals: fit,
             active: self.active.clone(),
+            agree,
+            sigma: self.sigma,
         });
         self.generation += 1;
+        if self.s.auto_sigma {
+            self.adapt_sigma();
+        }
     }
 
     /// Go back to the bot that played generation `g` (the one tested after
@@ -581,6 +634,25 @@ impl Trainer {
         self.effects = None;
         self.m.iter_mut().for_each(|m| *m = 0.0);
         Ok(())
+    }
+
+    /// Automatic trial size: when the last generations' directions mostly
+    /// disagree between game halves, the trial changes are too small to show
+    /// through the game luck: make them bigger. When they agree clearly, make
+    /// them a little smaller (finer steps). Between half and 8x the setting.
+    fn adapt_sigma(&mut self) {
+        const WINDOW: usize = 5;
+        let n = self.history.len();
+        if n < WINDOW || n % WINDOW != 0 {
+            return;
+        }
+        let recent: Vec<f64> = self.history[n - WINDOW..].iter().map(|h| h.agree).filter(|a| a.is_finite()).collect();
+        if recent.is_empty() {
+            return;
+        }
+        let a = recent.iter().sum::<f64>() / recent.len() as f64;
+        let f = if a < AGREE_LOW { 1.3 } else if a > AGREE_HIGH { 0.85 } else { 1.0 };
+        self.sigma = (self.sigma * f).clamp(self.s.sigma * 0.5, (self.s.sigma * 8.0).min(0.3));
     }
 
     fn between_generations(&self) -> Result<(), String> {
@@ -677,10 +749,11 @@ impl Trainer {
         if !self.active.is_empty() {
             let _ = writeln!(o, "active {}", units(&self.active));
         }
+        let _ = writeln!(o, "sigma {}", self.sigma);
         for h in &self.history {
             let _ = writeln!(
                 o,
-                "h {} {} {} {} {} | {} | {} | {} | {} | {}",
+                "h {} {} {} {} {} | {} | {} | {} | {} | {} | {} {}",
                 sc(&h.center),
                 sc(&h.best),
                 sc(&h.mean),
@@ -690,7 +763,9 @@ impl Trainer {
                 h.step,
                 fl(&h.theta),
                 f64s(&h.totals),
-                units(&h.active)
+                units(&h.active),
+                h.agree,
+                h.sigma
             );
         }
         o
@@ -742,13 +817,14 @@ impl Trainer {
                 "theta" => tr.theta = f32s(rest)?,
                 "m" => tr.m = f32s(rest)?,
                 "v" => tr.v = f32s(rest)?,
+                "sigma" => tr.sigma = rest.trim().parse().map_err(|_| "bad sigma")?,
                 "active" => {
                     saw_active = true;
                     tr.active = rest.trim().chars().map(|c| c == '1').collect();
                 }
                 "h" => {
                     let parts: Vec<&str> = rest.split(" | ").collect();
-                    if parts.len() != 5 && parts.len() != 6 {
+                    if !(5..=7).contains(&parts.len()) {
                         return Err("bad history line".into());
                     }
                     let a = nums(parts[0])?;
@@ -775,6 +851,8 @@ impl Trainer {
                             Some(a) => a.trim().chars().map(|c| c == '1').collect(),
                             None => vec![true; bots::units::count(&tr.s.base.kind)],
                         },
+                        agree: parts.get(6).and_then(|p| p.split_whitespace().next()?.parse().ok()).unwrap_or(f64::NAN),
+                        sigma: parts.get(6).and_then(|p| p.split_whitespace().nth(1)?.parse().ok()).unwrap_or(tr.s.sigma),
                     });
                 }
                 _ => {}
@@ -820,7 +898,7 @@ impl Trainer {
                 .join(","),
         );
         let bools = |a: &[bool]| a.iter().map(|&x| if x { "1" } else { "0" }).collect::<Vec<_>>().join(",");
-        let _ = write!(j, "],\"active\":[{}],\"effects\":", bools(&self.active));
+        let _ = write!(j, "],\"sigma\":{},\"autoSigma\":{},\"agreeLow\":{AGREE_LOW},\"agreeHigh\":{AGREE_HIGH},\"active\":[{}],\"effects\":", f(self.sigma as f64), self.s.auto_sigma, bools(&self.active));
         match &self.effects {
             Some((g, e)) => {
                 let _ = write!(j, "{{\"gen\":{g},\"effect\":[{}],\"mean\":[{}]}}", e.iter().map(|x| f(x.0 as f64)).collect::<Vec<_>>().join(","), e.iter().map(|x| f(x.1 as f64)).collect::<Vec<_>>().join(","));
@@ -831,7 +909,7 @@ impl Trainer {
         for (i, h) in self.history.iter().enumerate() {
             let _ = write!(
                 j,
-                "{}{{\"center\":{},\"best\":{},\"mean\":{},\"worst\":{},\"start\":{},\"t\":[{},{},{},{},{}],\"step\":{},\"champ\":[{}],\"totals\":[{}],\"active\":[{}]}}",
+                "{}{{\"center\":{},\"best\":{},\"mean\":{},\"worst\":{},\"start\":{},\"t\":[{},{},{},{},{}],\"step\":{},\"champ\":[{}],\"totals\":[{}],\"active\":[{}],\"agree\":{},\"sigma\":{}}}",
                 if i > 0 { "," } else { "" },
                 sc(&h.center),
                 sc(&h.best),
@@ -846,7 +924,9 @@ impl Trainer {
                 f(h.step),
                 list(&self.unscale(&h.theta)),
                 h.totals.iter().map(|&v| f(v)).collect::<Vec<_>>().join(","),
-                bools(&h.active)
+                bools(&h.active),
+                f(h.agree),
+                f(h.sigma as f64)
             );
         }
         j.push_str("]}");

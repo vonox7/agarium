@@ -122,6 +122,10 @@ export interface TrainGen {
   totals: number[];
   /** Hidden units trained this generation (1 = on). */
   active: number[];
+  /** Cosine between the directions from the even and the odd games (null: unknown). */
+  agree: number | null;
+  /** Size of the trial changes this generation. */
+  sigma: number;
 }
 
 export interface TrainState {
@@ -139,6 +143,11 @@ export interface TrainState {
   start: number[];
   /** The current bot (after the last update). */
   current: number[];
+  /** Size of the trial changes now, whether it adapts to the signal, and the thresholds it uses. */
+  sigma: number;
+  autoSigma: boolean;
+  agreeLow: number;
+  agreeHigh: number;
   /** Hidden units trained now (nets; 1 = on). */
   active: number[];
   /** Last measured effect of each hidden unit in play, and its average output. */
