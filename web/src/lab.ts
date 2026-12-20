@@ -23,16 +23,17 @@ const REPO = 'vonox7/agarium';
 const BUILTIN = ['hunter', 'farmer', 'coward', 'neural', 'radar'];
 const PARTS = ['Time alive', 'Leaderboard place', 'Size'];
 const PART_TIPS = [
-  '**Time alive**\nShare of the game the bot is alive.\nDead time (waiting to respawn) counts as 0.',
+  '**Time alive**\nShare of the game until the bot is first eaten.\nBots under test never respawn: dying is final, and every part counts 0 from then on.',
   '**Leaderboard place**\nSampled every second, top-heavy: 1st place counts 1, 2nd ½, 3rd ⅓, 10th 1/10…\nBeing on top is worth far more than being 20th.\nShown as the typical place that average stands for (lower = better).',
   '**Size**\nMass as a share of the current leader’s mass, sampled every second: 100% = it is the leader.',
 ];
 const C = { test: '#ffd24f', good: '#5ee08a', grid: 'rgba(120,150,220,.14)' };
 /** Roll back when a test is this many combined standard errors below the best test so far. */
 const REVERT_Z = 2;
-/** A run's fixed shape: center + 12 pairs of trial changes (24 for nets), 2-minute games, 3 copies each. */
+/** A run's fixed shape: center + 12 pairs of trial changes (24 for nets), 2-minute games.
+ *  Copies per candidate and the opponents are set by the trainer: bots under test are
+ *  ~25% of each game, the rest is the normal bot mix. */
 const PAIRS = 12;
-const COPIES = 3;
 const MINUTES = 2;
 /** Test the current bot against the starting bot in fresh games every this many generations. */
 const TEST_EVERY = 5;
@@ -231,7 +232,6 @@ function settingsText(): string {
     // Nets have ~100+ weights: more pairs for a usable direction estimate.
     `pairs = ${kindOf(prefs.from) === 'field' ? PAIRS : PAIRS * 2}`,
     `games = ${Math.max(4, Math.min(12, prefs.workers))}`,
-    `copies = ${COPIES}`,
     `minutes = ${MINUTES}`,
     `gens = 0`,
     `seed = ${Math.floor(Math.random() * 1e9)}`,
@@ -389,7 +389,7 @@ function statusHtml(): string {
 // ---- scores -------------------------------------------------------------------
 //
 // Progress is measured by tests: the current bot against the unchanged
-// starting bot, 20 each, in fresh games (new seeds) among the built-ins.
+// starting bot, 20 each with one life, in fresh games (new seeds) among 120 default-mix bots.
 // (Scores inside the training games are not shown: most bots there are
 // near-copies of the current bot, so the start bot is judged in a crowd that
 // drifts with training; that number is noisy and runs low, e.g. 0.8x while
@@ -762,7 +762,7 @@ function renderGen(): void {
       <td>${raw(k, t.start![k])}</td><td>${raw(k, t.cur![k])}</td><td class="${t.part![k] >= 1 ? 'up' : 'down'}">${pct(t.part![k])}</td></tr>`).join('');
     table = `<table class="labparts"><tr><th></th><th>Starting bot</th><th>Current bot</th><th>Change</th></tr>${rows}
       <tr class="tot"><td>Score</td><td>1.00×</td><td>${t.ratio.toFixed(2)}× ± ${t.se.toFixed(2)}</td><td class="${t.ratio >= 1 ? 'up' : 'down'}">${pct(t.ratio)}</td></tr></table>
-      <p class="hint">Test after generation ${t.gen}${t.gen !== gen ? ` (the last one up to ${gen})` : ''}: ${t.games} fresh games, 20 of each bot among the built-ins.${t.revertedTo != null ? ` This test was clearly worse than the best one, so training went back to ${t.revertedTo ? `the bot of generation ${t.revertedTo}` : 'the starting bot'}.` : ''}</p>`;
+      <p class="hint">Test after generation ${t.gen}${t.gen !== gen ? ` (the last one up to ${gen})` : ''}: ${t.games} fresh games, 20 of each bot (one life each) among 120 bots of the default mix.${t.revertedTo != null ? ` This test was clearly worse than the best one, so training went back to ${t.revertedTo ? `the bot of generation ${t.revertedTo}` : 'the starting bot'}.` : ''}</p>`;
   } else if (t) {
     table = `<p class="hint">Test after generation ${t.gen}: <b>${t.ratio.toFixed(2)}× ± ${t.se.toFixed(2)}</b> the starting bot over ${t.games} fresh games.</p>`;
   }
@@ -834,14 +834,14 @@ async function runTest(): Promise<string> {
   const start = startText.replace(/^label = .*$/m, 'label = lab-start');
   // Baseline: exactly the starting bot on both sides (the champion would differ by rounding).
   const champ = (gen === 0 ? startText : out(H.W.train_champion())).replace(/^label = .*$/m, 'label = lab-current');
-  const others = BUILTIN.filter((b) => b !== base).map((b) => `${b}:${b === 'neural' || b === 'radar' ? 15 : 20}`);
-  const roster = ['lab-current:20', 'lab-start:20', ...others].join(', ');
+  // 40 bots under test (25%) among 120 in the normal mix; they have one life each.
+  const roster = 'lab-current:20, lab-start:20, 120';
   const strategiesText = [H.pool.strategies, champ, start].filter(Boolean).join('\n%%\n');
   const seed0 = 900_000_000 + Math.floor(Math.random() * 1e6);
   let failed = '';
   try {
     const results = await Promise.all(Array.from({ length: TEST_GAMES }, async (_, k) => {
-      const r = await H.pool.run({ type: 'compare', job: `seed=${seed0 + k}\nticks=${MINUTES * 1500}\nroster=${roster}\n`, strategies: strategiesText });
+      const r = await H.pool.run({ type: 'compare', job: `seed=${seed0 + k}\nticks=${MINUTES * 1500}\nroster=${roster}\nonce=lab-current,lab-start\n`, strategies: strategiesText });
       // Per strategy: rel alive, place, size (vs the average player), then raw.
       const get = (l: string) => r.text!.trim().split('\n').find((x) => x.startsWith(`${l}\t`))!.split('\t')[2].split(' ').map(Number);
       const tot = (v: number[]) => (v[0] * w[0] + v[1] * w[1] + v[2] * w[2]) / Math.max(1e-9, w[0] + w[1] + w[2]);

@@ -14,11 +14,11 @@ export interface CompareHooks {
 }
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string): T => document.querySelector<T>(s)!;
-const BUILTIN: [string, string][] = [['hunter', 'field'], ['farmer', 'field'], ['coward', 'field'], ['neural', 'neural'], ['radar', 'radar'], ['random', 'random']];
+const BUILTIN: [string, string][] = [['hunter', 'field'], ['farmer', 'field'], ['coward', 'field'], ['neural', 'neural'], ['radar', 'radar'], ['radar-base', 'radar'], ['random', 'random']];
 const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 
 let H: CompareHooks;
-const picked = new Set<string>(JSON.parse(localStorage.getItem('compare') ?? '["hunter","farmer","coward","neural","radar"]') as string[]);
+const picked = new Set<string>(JSON.parse(localStorage.getItem('compare') ?? '["hunter","farmer","coward","neural","radar","radar-base"]') as string[]);
 let games = 8;
 let minutes = 2;
 let perStrat = 20;

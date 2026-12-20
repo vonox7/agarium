@@ -67,7 +67,18 @@ Two separate ideas:
 
 `glutton` is accepted as an old name for `farmer`.
 
-Rosters (custom game): `"200"` (default mix) or `"hunter:40, hunter{prey=6;threat=2}:20, radar:30, random:10"`.
+**Tuned built-ins**: a genome file in `crates/bots/presets/<name>/` (from the lab's *Propose as the new built-in*)
+becomes that built-in: `radar` now runs the tuned genome. The hand-made original keeps playing as `radar-base`;
+both are in the default mix (the radar share split between them) and have their own chip in the custom game,
+like hunter, farmer and coward for the field algorithm.
+
+**Prey** is judged per cell, so the pieces of a player who hit a virus (or split) are each edible prey. The field
+bots value the best prey by the edible mass of its whole cluster (a popped player's 16 pieces count together), not
+just the one cell. Radar still uses the strongest single prey per direction: summing them cost the tuned radar ~10%
+(its weights were trained on the old input), so that change waits for a retrain.
+
+Rosters (custom game): `"200"` (default mix) or `"hunter:40, hunter{prey=6;threat=2}:20, radar:30, random:10"`;
+a bare number in a list adds that many default-mix bots (`"radar:20, radar-base:20, 120"`).
 
 ### Training
 
@@ -75,10 +86,14 @@ The **Training lab** (start screen → *Train a bot*) runs an evolution strategy
 so there is no backpropagation; the gradient is *estimated* from games instead:
 
 * **A generation**: the current bot, 12 pairs of small opposite changes to it (+e / −e; 24 pairs for the nets)
-  and the unchanged starting bot all play the same games, a few copies each among fixed opponents, one game per
-  worker.
+  and the unchanged starting bot all play the same games, one game per worker. Bots under test are about 25% of
+  each game (2 copies per candidate for field bots, 1 for the nets); the other 75% are the normal default mix,
+  so the bot does not mostly learn to beat near-copies of itself.
 * **Score**: time alive, leaderboard place (top-heavy: 1st counts 1, 2nd ½, 3rd ⅓…) and size (share of the
-  leader's mass), each divided by the opponents' average and mixed by adjustable weights.
+  leader's mass), each divided by the opponents' average and mixed by adjustable weights. **Only the first life
+  counts**: bots under test never respawn (dying is final, every part is 0 from then on), and opponents, who do
+  respawn so the map stays full, stop scoring when first eaten. (With respawns, time alive was ~98% for everyone
+  and told nothing.)
 * **Update**: both halves of a pair played the very same games, so their difference cancels most of the luck.
   The differences (as ranks) weighted by their directions give the gradient estimate; Adam steps the bot along
   it. Genes are scaled to 0..1 by their ranges. The ranks are taken per score part within each game: the place
@@ -91,8 +106,8 @@ so there is no backpropagation; the gradient is *estimated* from games instead:
   snapped to compass points, weight changes did nothing, and training only made it worse.)
 
 **Measuring progress**: before the first generation (the *baseline*) and every 5 generations (and on pause),
-the current bot and the run's unchanged starting bot, 20 of each, play 24 fresh games (seeds never used in
-training) among the built-ins, compared game by game. That test is the lab's progress line (every game a dot), with ±2 standard
+the current bot and the run's unchanged starting bot, 20 of each (one life each), play 24 fresh games (seeds never used in
+training) among 120 bots of the default mix, compared game by game. That test is the lab's progress line (every game a dot), with ±2 standard
 errors. The baseline is the starting bot against itself, so its ± range shows what luck alone looks like.
 Clicking a generation shows its test per part: time alive, typical leaderboard place (from the top-heavy
 average) and size as a share of the leader's mass. The in-training score (current bot vs the 3 start bots inside
@@ -134,17 +149,19 @@ menu, reports and training.
 
 ## Web UI
 
-The start screen runs a live bot match in the background. From there:
+The start screen runs a live bot match in the background. Three main actions:
 
 - **Play** (mouse, `Space` split, `W` eject, `P` pause). When you are eaten, play again (`Enter`) or watch the
   bots (`F`) and jump back in later.
-- **Watch a bot match**: a fresh 4-minute match, simulated in a worker in about 2 seconds. The camera follows the leader, one player, or the whole map; click any
-  cell or leaderboard row to follow it and see its decision making live (steering field, net activations, radar);
-  `↑`/`↓` follow the next bigger / smaller player on the leaderboard.
-  In the last minute, **Keep it going** continues the match live: every bot gets 10 lives and the last one left wins.
-- **Train a bot**: the training lab (see Training), full screen; the background match pauses while it is open
+- **Watch**: the same live game as Play (same custom-game roster and seed), just with no human in it. The camera
+  follows the leader, one player, or the whole map; click any cell or leaderboard row to follow it and see its
+  decision making live (steering field, net activations, radar); `↑`/`↓` follow the next bigger / smaller player
+  on the leaderboard. It can be saved and replayed from the menu like your own games.
+- **Train**: the training lab (see Training), full screen; the background match pauses while it is open
   or training runs. `←`/`→` step through generations (`Shift`: ±5, one test apart), `Home`/`End`.
-- **Open a replay** (`.agarium`, or drop it on the page). Your own games can be saved and watched from the menu.
+
+*Open a replay* (`.agarium`, or drop it on the page) is a small link at the bottom. A bot replay can **Keep it going**
+live at its end: every bot gets 10 lives and the last one left wins.
 
 The report (`R`) has KPIs, a strategy table, mass share over time, top players, who-ate-whom, the peak-mass
 distribution, a sortable player table with sparklines, and the biggest players eaten (click to jump there).

@@ -8,7 +8,9 @@
 //! center - e), and the unchanged starting genome ("start") as a yardstick.
 //!
 //! Score, per candidate, from samples taken every second:
-//! * **alive**: share of the time it is alive.
+//! * **alive**: share of the game until it is first eaten. Only the first
+//!   life counts for every part: bots under test never respawn, and the
+//!   opponents (who do, so the map stays full) stop scoring when first eaten.
 //! * **place**: leaderboard place, top-heavy: 1st counts 1, 2nd 1/2, 3rd 1/3...
 //! * **size**: its mass as a share of the leader's mass.
 //!
@@ -73,6 +75,11 @@ impl Scorer {
         self.order.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
         let top = self.order.first().map_or(1.0, |o| o.0.max(1.0)) as f64;
         for (rank, &(mass, i)) in self.order.iter().enumerate() {
+            // Only the first life counts: once eaten, a player scores 0 for the
+            // rest of the game, even if it respawns. Dying is final.
+            if w.players[i].stats.deaths > 0 {
+                continue;
+            }
             let s = &mut self.sums[i];
             s[0] += 1.0;
             s[1] += 1.0 / (rank + 1) as f64;
@@ -85,6 +92,10 @@ impl Scorer {
         self.sums[i].map(|v| v / n)
     }
 }
+
+/// About how many bots under test a training game has (copies are rounded
+/// down to fit): with 3x as many opponents that is a 200-bot game.
+const TEST_BOTS: usize = 52;
 
 /// What to train and how. Parsed from `key = value` lines.
 #[derive(Clone, Debug)]
@@ -123,15 +134,21 @@ impl Settings {
         let base = bots::parse_spec(kv.get("from").map_or("neural", |s| s.as_str()))?;
                 let minutes: f64 = get(&kv, "minutes", 2.0)?;
         let w = |k: &str| get(&kv, k, 1.0f64);
+        // Center + `pairs` pairs of opposite trial changes.
+        let pop = 1 + 2 * get(&kv, "pairs", 12usize)?.clamp(2, 100);
+        // Bots under test (all candidates + the start bot) are at most ~25%
+        // of a game; the rest is the normal bot mix. Otherwise the bot mostly
+        // learns to beat near-copies of itself, and that crowd is noise.
+        let copies = get(&kv, "copies", (TEST_BOTS / (pop + 1)).max(1))?.clamp(1, 20);
+        let opponents = kv.get("opponents").cloned().unwrap_or_else(|| (3 * copies * (pop + 1)).max(100).to_string());
         Ok(Settings {
-            // Center + `pairs` pairs of opposite trial changes.
-            pop: 1 + 2 * get(&kv, "pairs", 12usize)?.clamp(2, 100),
+            pop,
             gens: get(&kv, "gens", 0)?,
             games: get(&kv, "games", 8usize)?.clamp(1, 64),
-            copies: get(&kv, "copies", 4usize)?.clamp(1, 20),
+            copies,
             ticks: (minutes * 60.0 * Config::default().tick_rate as f64).clamp(250.0, 25.0 * 3600.0) as u32,
             seed: get(&kv, "seed", 1)?,
-            opponents: kv.get("opponents").cloned().unwrap_or_else(|| "hunter:30,farmer:30,coward:20,neural:10,random:10".into()),
+            opponents,
             // Measured on fresh games after 40 generations: field bots, neural
             // (sensitive, small steps) and radar (shared direction scorer).
             sigma: get(&kv, "sigma", match base.kind.as_str() { "neural" => 0.015, "radar" => 0.08, _ => 0.05 })?,
@@ -207,7 +224,12 @@ impl Job {
 
     fn start(&self) -> Result<(Match, usize), String> {
         let (roster, first) = self.roster()?;
-        Ok((Match::with_bots(Config::default(), self.seed, &roster, None, 3), first))
+        let mut m = Match::with_bots(Config::default(), self.seed, &roster, None, 3);
+        // Bots under test have one life: no respawn after being eaten.
+        for i in first..roster.len() {
+            m.set_once(i);
+        }
+        Ok((m, first))
     }
 
     /// Plays the game headless; one score per candidate (copies averaged).
@@ -703,36 +725,29 @@ impl Trainer {
     }
 }
 
-/// A plain bot match (the "Watch a bot match" recording), made on demand.
-pub fn record_match(seed: u64, minutes: f64, bots_n: u32) -> Vec<u8> {
-    let roster = bots::default_roster(bots_n);
-    let mut m = Match::with_bots(Config::default(), seed, &roster, None, 3);
-    let ticks = (minutes * 60.0 * m.world.cfg.tick_rate as f64) as u32;
-    for _ in 0..ticks {
-        m.step();
-    }
-    m.replay_bytes()
-}
-
 /// A comparison game: a mixed roster, scored per strategy (label) against the
 /// average of all players.
 pub struct Compare {
     pub seed: u64,
     pub ticks: u32,
     pub roster: String,
+    /// Strategies (labels) whose bots have one life (no respawn), like the
+    /// bots under test in training games.
+    pub once: Vec<String>,
 }
 
 impl Compare {
     pub fn to_text(&self) -> String {
-        format!("seed={}\nticks={}\nroster={}\n", self.seed, self.ticks, self.roster)
+        format!("seed={}\nticks={}\nroster={}\nonce={}\n", self.seed, self.ticks, self.roster, self.once.join(","))
     }
     pub fn parse(text: &str) -> Result<Compare, String> {
-        let mut c = Compare { seed: 0, ticks: 0, roster: String::new() };
+        let mut c = Compare { seed: 0, ticks: 0, roster: String::new(), once: Vec::new() };
         for line in text.lines() {
             match line.split_once('=') {
                 Some(("seed", v)) => c.seed = v.parse().map_err(|_| "bad seed")?,
                 Some(("ticks", v)) => c.ticks = v.parse().map_err(|_| "bad ticks")?,
                 Some(("roster", v)) => c.roster = v.to_string(),
+                Some(("once", v)) => c.once = v.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect(),
                 _ => {}
             }
         }
@@ -741,7 +756,13 @@ impl Compare {
 
     fn start(&self) -> Result<Match, String> {
         let roster = bots::parse_roster(&self.roster)?;
-        Ok(Match::with_bots(Config::default(), self.seed, &roster, None, 3))
+        let mut m = Match::with_bots(Config::default(), self.seed, &roster, None, 3);
+        for (i, s) in roster.iter().enumerate() {
+            if self.once.contains(&s.label) {
+                m.set_once(i);
+            }
+        }
+        Ok(m)
     }
 
     /// Per strategy, in roster order: (label, number of bots, score).

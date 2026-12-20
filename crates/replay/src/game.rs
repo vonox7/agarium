@@ -56,7 +56,7 @@ impl Match {
         let names: Vec<String> = info.iter().map(|p| p.name.clone()).collect();
         let mut world = World::new(cfg.clone(), seed, &names);
         for (pl, i) in world.players.iter_mut().zip(&info) {
-            pl.manual_respawn = i.human;
+            pl.manual_respawn = i.human || i.once;
         }
         Match {
             actions: vec![Action::default(); info.len()],
@@ -89,7 +89,7 @@ impl Match {
     pub fn with_bots(cfg: Config, seed: u64, specs: &[bots::Spec], human: Option<&str>, think_interval: u32) -> Self {
         let mut roster: Vec<(PlayerInfo, Option<Box<dyn Agent>>)> = Vec::new();
         if let Some(name) = human {
-            let info = PlayerInfo { name: name.to_string(), strategy: "human".into(), kind: "human".into(), genome: vec![], human: true };
+            let info = PlayerInfo { name: name.to_string(), strategy: "human".into(), kind: "human".into(), genome: vec![], human: true, once: false };
             roster.push((info, None));
         }
         let mut counts: Vec<(String, u32)> = Vec::new();
@@ -106,10 +106,17 @@ impl Match {
                 }
             };
             let agent = bots::make_agent(s, seed ^ (i as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-            let info = PlayerInfo { name: format!("{} {n}", s.label), strategy: s.label.clone(), kind: s.kind.clone(), genome: s.genome.clone(), human: false };
+            let info = PlayerInfo { name: format!("{} {n}", s.label), strategy: s.label.clone(), kind: s.kind.clone(), genome: s.genome.clone(), human: false, once: false };
             roster.push((info, agent));
         }
         Match::new(cfg, seed, roster, think_interval)
+    }
+
+    /// Player `i` gets one life: once eaten it stays out (call before the first step).
+    pub fn set_once(&mut self, i: usize) {
+        self.info[i].once = true;
+        self.world.players[i].manual_respawn = true;
+        self.recorder.set_once(i);
     }
 
     pub fn set_action(&mut self, player: usize, a: Action) {

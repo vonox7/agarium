@@ -79,13 +79,15 @@ pub struct Senses {
     pub danger: V2,
     /// Same, from remembered (off-screen) threats.
     pub mem_danger: V2,
-    /// Direction to the best edible cell, scaled 0..1 by how attractive it is.
+    /// Direction to the best edible cell, scaled 0..1 by how much edible
+    /// mass is there (the cell and the edible cells around it, relative to
+    /// my biggest cell, full at 1/4).
     pub prey: V2,
     pub prey_pos: Option<V2>,
     /// Pull toward all edible cells at once: each pulls by its size (relative
     /// to my biggest cell, full at 1/4) and closeness squared. Unbounded sum.
     pub prey_field: V2,
-    /// prey mass / my biggest cell's mass.
+    /// Best prey cell's own mass / my biggest cell's mass (for split checks).
     pub prey_ratio: f32,
     /// A split now would land on the best prey.
     pub split_shot: bool,
@@ -154,7 +156,8 @@ impl Perception {
         };
 
         let view = (o.view_max - o.view_min).len() * 0.5;
-        let mut best: Option<(f32, V2, f32)> = None;
+        // Edible cells (pos, mass), to value prey as clusters below.
+        let mut edible: Vec<(V2, f32)> = Vec::new();
         let mut nearest_virus: Option<(f32, V2)> = None;
         o.for_each_body(|b| {
             let to = b.pos - center;
@@ -167,10 +170,7 @@ impl Perception {
                     } else if big.2 >= ratio * b.mass {
                         let t = (1.0 - dc / view).max(0.0);
                         s.prey_field += to * ((b.mass / big.2 * 4.0).min(1.0) * t * t / dc);
-                        let score = b.mass / dc;
-                        if best.is_none_or(|x| score > x.0) {
-                            best = Some((score, b.pos, b.mass));
-                        }
+                        edible.push((b.pos, b.mass));
                     }
                 }
                 Kind::Ejected => {
@@ -212,11 +212,24 @@ impl Perception {
         }
 
         s.food = food.norm_or(V2::ZERO) * (food_n as f32 / 30.0).min(1.0);
-        if let Some((_, pos, mass)) = best {
+        // Best prey: most edible mass per distance, counting the whole cluster
+        // around a cell (the pieces of a player who just hit a virus, or split
+        // cells), not just the cell itself. One piece of a popped player is
+        // small, but all 16 of them are a feast.
+        let reach = (big.1 * 2.0).max(250.0);
+        let mut best: Option<(f32, V2, f32, f32)> = None;
+        for &(pos, mass) in edible.iter().take(64) {
+            let cluster: f32 = edible.iter().filter(|e| (e.0 - pos).len2() < reach * reach).map(|e| e.1).sum();
+            let score = cluster / (pos - center).len().max(1.0);
+            if best.is_none_or(|x| score > x.0) {
+                best = Some((score, pos, mass, cluster));
+            }
+        }
+        if let Some((_, pos, mass, cluster)) = best {
             let dist = (pos - big.0).len();
             s.prey_pos = Some(pos);
             s.prey_ratio = mass / big.2;
-            s.prey = (pos - center).norm_or(V2::ZERO) * (s.prey_ratio * 4.0).min(1.0);
+            s.prey = (pos - center).norm_or(V2::ZERO) * (cluster / big.2 * 4.0).min(1.0);
             s.split_shot = big.2 * 0.5 >= ratio * mass && dist < split_reach(cfg, big.2) * 0.85 && dist > big.1 * 0.5;
         }
         if s.threatened && s.smallest_mass * vratio < cfg.virus_mass {

@@ -38,6 +38,17 @@ fn roster_specs_parse() {
     assert_eq!(r.len(), 5);
     assert_eq!(r[0].label, "hunter{prey=6;threat=2}");
     assert_eq!(r[0].genome[1], 6.0);
+    // A tuned built-in (presets/ folder) runs under its name, and its
+    // hand-made original as "<name>-base"; both are in the default mix.
+    if bots::is_tuned("radar") {
+        let mix = bots::parse_roster("200").unwrap();
+        let n = |l: &str| mix.iter().filter(|s| s.label == l).count();
+        assert!(n("radar") > 0 && n("radar-base") > 0, "{} {}", n("radar"), n("radar-base"));
+        assert_ne!(bots::preset("radar").unwrap().genome, bots::preset("radar-base").unwrap().genome);
+        assert_eq!(bots::preset("radar-base").unwrap().genome, bots::radar::default_genome());
+    }
+    // A bare number in a list adds that many bots in the default mix.
+    assert_eq!(bots::parse_roster("hunter:20, 120").unwrap().len(), 140);
     let text = r[0].to_text();
     let back = bots::Spec::from_text(&text).unwrap();
     assert_eq!(back.genome, r[0].genome);
@@ -207,7 +218,7 @@ fn compare_scores_each_strategy_and_custom_names_work() {
     mine.genome[1] = 5.0;
     assert!(bots::valid_name("my-hunter") && !bots::valid_name("hunter") && !bots::valid_name("Bad Name"));
     bots::set_custom(vec![mine]);
-    let c = Compare { seed: 4, ticks: 500, roster: "farmer:8, my-hunter:8, random:4".into() };
+    let c = Compare { seed: 4, ticks: 500, roster: "farmer:8, my-hunter:8, random:4".into(), once: vec![] };
     let r = Compare::parse(&c.to_text()).unwrap().run().unwrap();
     let names: Vec<&str> = r.iter().map(|e| e.0.as_str()).collect();
     assert_eq!(names, ["farmer", "my-hunter", "random"]);
@@ -216,4 +227,39 @@ fn compare_scores_each_strategy_and_custom_names_work() {
     let mean_alive: f64 = r.iter().map(|e| e.2.rel[0] * e.1 as f64).sum::<f64>() / 20.0;
     assert!((mean_alive - 1.0).abs() < 1e-9);
     bots::set_custom(Vec::new());
+}
+
+/// Bots under test in training games have one life: once eaten they stay
+/// out, their "alive" part drops below 1, and their replays re-simulate
+/// exactly (the flag is stored in the replay).
+#[test]
+fn training_bots_have_one_life() {
+    use replay::train::{Job, Settings, Trainer};
+    let settings = "from = coward\npairs = 2\nminutes = 2\nseed = 5";
+    let s = Settings::parse(settings).unwrap();
+    // Bots under test are about a quarter of the game, the rest the default mix.
+    let under_test = s.copies * (s.pop + 1);
+    let opponents: usize = s.opponents.parse().unwrap();
+    assert!(under_test * 4 <= under_test + opponents + 8, "{under_test} of {}", under_test + opponents);
+    let t = Trainer::new(s).unwrap();
+    let job: Job = t.job(0, 0).unwrap();
+    let scores = job.run().unwrap();
+    assert!(scores.iter().any(|x| x.raw[0] < 0.999), "someone under test died: {scores:?}");
+    let bytes = job.record().unwrap();
+    let data = ReplayData::decode(&bytes).unwrap();
+    let first = data.players.iter().position(|p| p.once).unwrap();
+    assert_eq!(first, opponents);
+    assert!(data.players[first..].iter().all(|p| p.once));
+    let mut sim = ReplaySim::new(&data);
+    let mut died = vec![false; data.players.len()];
+    while !sim.done(&data) {
+        sim.step(&data).unwrap();
+        for (i, p) in sim.world.players.iter().enumerate() {
+            if data.players[i].once {
+                assert!(!(died[i] && p.alive), "{} came back", data.players[i].name);
+                died[i] |= !p.alive;
+            }
+        }
+    }
+    assert!(died.iter().any(|d| *d));
 }

@@ -39,19 +39,56 @@ pub fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 24
         && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
-        && !PRESETS.contains(&name)
+        && !presets().iter().any(|p| p == name)
         && !KINDS.contains(&name)
         && name != "glutton"
         && name != "start"
 }
 
 pub const KINDS: &[&str] = &["field", "neural", "radar", "random"];
-/// Presets usable by name in rosters.
+/// Built-in strategies usable by name in rosters (see also [`presets`]).
 pub const PRESETS: &[&str] = &["hunter", "farmer", "coward", "neural", "radar", "random"];
+/// Suffix of a tuned built-in's hand-made original: `radar-base`.
+pub const BASE_SUFFIX: &str = "-base";
 
 /// Default roster shares for "N bots".
 pub const DEFAULT_MIX: &[(&str, u32)] =
     &[("hunter", 27), ("farmer", 24), ("coward", 18), ("neural", 13), ("radar", 13), ("random", 5)];
+
+/// Every built-in strategy name: [`PRESETS`], plus `<name>-base` for each
+/// built-in that has a tuned genome (presets/ folder). The tuned genome runs
+/// under the plain name, the hand-made original keeps playing as `-base`, so
+/// both are in the default mix, like hunter, farmer and coward.
+pub fn presets() -> Vec<String> {
+    let mut out = Vec::new();
+    for p in PRESETS {
+        out.push(p.to_string());
+        if is_tuned(p) {
+            out.push(format!("{p}{BASE_SUFFIX}"));
+        }
+    }
+    out
+}
+
+/// Does built-in `name` run a tuned genome from the presets/ folder?
+pub fn is_tuned(name: &str) -> bool {
+    TUNED.iter().any(|t| t.0 == name)
+}
+
+/// The default mix with each tuned built-in's share split between it and its
+/// hand-made original (`-base`).
+pub fn default_mix() -> Vec<(String, u32)> {
+    let mut out = Vec::new();
+    for &(name, share) in DEFAULT_MIX {
+        if is_tuned(name) {
+            out.push((name.to_string(), share - share / 2));
+            out.push((format!("{name}{BASE_SUFFIX}"), share / 2));
+        } else {
+            out.push((name.to_string(), share));
+        }
+    }
+    out
+}
 
 pub fn genes(kind: &str) -> Option<Vec<Gene>> {
     Some(match kind {
@@ -75,6 +112,13 @@ pub fn preset(name: &str) -> Option<Spec> {
     let name = if name == "glutton" { "farmer" } else { name };
     if let Some((_, text)) = TUNED.iter().find(|t| t.0 == name)
         && let Ok(mut s) = Spec::from_text(text)
+    {
+        s.label = name.to_string();
+        return Some(s);
+    }
+    if let Some(orig) = name.strip_suffix(BASE_SUFFIX)
+        && is_tuned(orig)
+        && let Some(mut s) = builtin(orig)
     {
         s.label = name.to_string();
         return Some(s);
@@ -180,7 +224,8 @@ pub fn make_agent(spec: &Spec, seed: u64) -> Option<Box<dyn Agent>> {
 }
 
 /// Parse a roster. Either a total ("200", default mix) or comma-separated
-/// entries `name[{gene=v;...}][@genome-file][:count]`, e.g.
+/// entries `name[{gene=v;...}][@genome-file][:count]` or `N` (N bots in the
+/// default mix), e.g.
 /// `hunter:40, hunter{prey=6;threat=2}:20, neural@best.genome:30, random:10`.
 pub fn parse_roster(spec: &str) -> Result<Vec<Spec>, String> {
     if let Ok(total) = spec.trim().parse::<u32>() {
@@ -188,6 +233,11 @@ pub fn parse_roster(spec: &str) -> Result<Vec<Spec>, String> {
     }
     let mut out = Vec::new();
     for item in split_top(spec) {
+        // A bare number inside a list: that many bots in the default mix.
+        if let Ok(n) = item.parse::<u32>() {
+            out.extend(default_roster(n));
+            continue;
+        }
         let (body, count) = match item.rsplit_once(':') {
             Some((b, c)) if !c.contains('}') => (b.trim(), c.trim().parse::<u32>().map_err(|_| format!("bad count in '{item}'"))?),
             _ => (item.as_str(), 1),
@@ -216,7 +266,7 @@ pub fn parse_spec(s: &str) -> Result<Spec, String> {
             }
             sp
         }
-        None => preset(name).ok_or_else(|| format!("unknown strategy '{name}' (presets: {})", PRESETS.join(", ")))?,
+        None => preset(name).ok_or_else(|| format!("unknown strategy '{name}' (presets: {})", presets().join(", ")))?,
     };
     if let Some(o) = overrides {
         spec = spec.with_overrides(o)?;
@@ -249,10 +299,11 @@ fn split_top(s: &str) -> Vec<String> {
 }
 
 pub fn default_roster(total: u32) -> Vec<Spec> {
-    let sum: u32 = DEFAULT_MIX.iter().map(|m| m.1).sum();
+    let mix = default_mix();
+    let sum: u32 = mix.iter().map(|m| m.1).sum();
     let mut out: Vec<Spec> = Vec::with_capacity(total as usize);
-    for (i, (name, share)) in DEFAULT_MIX.iter().enumerate() {
-        let n = if i + 1 == DEFAULT_MIX.len() { total - out.len() as u32 } else { total * share / sum };
+    for (i, (name, share)) in mix.iter().enumerate() {
+        let n = if i + 1 == mix.len() { total - out.len() as u32 } else { total * share / sum };
         out.extend(std::iter::repeat_n(preset(name).unwrap(), n as usize));
     }
     out

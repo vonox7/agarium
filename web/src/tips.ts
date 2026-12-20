@@ -13,7 +13,7 @@
 const COLORS: Record<string, string> = {
   food: '#96c8ff', prey: '#ffd24f', danger: '#ff5e7a', threat: '#ff5e7a', memory: '#ff9fb0',
   virus: '#55e37a', obstacle: '#55e37a', wall: '#8f7bff', hide: '#4fd1ff', decision: '#ffffff',
-  hunter: '#f0525c', farmer: '#f08a34', coward: '#3e9cf0', neural: '#a66cf5', radar: '#e8559e',
+  hunter: '#f0525c', farmer: '#f08a34', coward: '#3e9cf0', neural: '#a66cf5', radar: '#e8559e', 'radar-base': '#8b335f',
   field: '#2fbfae', random: '#8e97ab', human: '#ffc83d', safe: '#9fb0d8', threatened: '#ff6b81',
 };
 
@@ -55,8 +55,9 @@ export function strategyTip(strategy: string, kind?: string): string {
   const algo = algorithmOf(strategy, kind);
   if (algo === 'human') return ALGORITHM.human;
   const algoLine = `**Algorithm:** {${algo}}\n${ALGORITHM[algo] ?? ''}`;
-  if (strategy === algo) return `**Strategy:** default weights\n${algoLine}`;
-  const own = FIELD_STRATEGY[strategy] ?? 'Custom weights (gene overrides or evolved).';
+  if (strategy === algo) return `**Strategy:** built-in weights\n${algoLine}`;
+  const base = strategy.endsWith('-base') ? strategy.slice(0, -5) : '';
+  const own = FIELD_STRATEGY[strategy] ?? (base ? `The hand-made original of {${base}}, before training.\n{${base}} now runs a genome tuned in the Training lab; this one keeps playing for comparison.` : 'Custom weights (gene overrides or evolved).');
   return `**Strategy:** {${strategy}}\n${own}\n\n${algoLine}`;
 }
 
@@ -127,7 +128,7 @@ export function formatTip(text: string): string {
       .replace(/`([^`]+)`/g, '<kbd>$1</kbd>')
       .replace(/\{\+\}/g, '<b style="color:#6ee7ff">+</b>')
       .replace(/\{-\}/g, '<b style="color:#ff7a59">−</b>')
-      .replace(/\{([a-z !]+)\}/g, (m, w: string) => (COLORS[w] ? `<b style="color:${COLORS[w]}">${w}</b>` : m)),
+      .replace(/\{([a-z !][a-z !-]*)\}/g, (m, w: string) => (COLORS[w] ? `<b style="color:${COLORS[w]}">${w}</b>` : m)),
   );
   return `<div class="tt-title">${lines[0]}</div>${lines.slice(1).map((l) => `<div>${l}</div>`).join('')}`;
 }

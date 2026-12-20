@@ -178,6 +178,12 @@ fn strategy_color(s: &str) -> u32 {
         // Training games: candidates ("g12·#3") and the unchanged starting bot.
         "start" => rgb(0xe6ecf8),
         other if is_candidate(other) => rgb(0xb4f03c),
+        // A tuned built-in's hand-made original: the same hue, darker.
+        other if other.ends_with(bots::BASE_SUFFIX) && other.len() > bots::BASE_SUFFIX.len() => {
+            let c = strategy_color(&other[..other.len() - bots::BASE_SUFFIX.len()]);
+            let ch = |k: u32| (((c >> k) & 0xff) * 3 / 5) << k;
+            ch(0) | ch(8) | ch(16)
+        }
         other => {
             let h = other.bytes().fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
             hsv((h % 1000) as f32 / 1000.0, 0.6, 0.85)
@@ -1061,7 +1067,7 @@ pub extern "C" fn minimap() -> usize {
 
 // ---- training (see replay::train) ---------------------------------------
 //
-// Workers call `arena_run` / `arena_record` / `record_match` on their own
+// Workers call `arena_run` / `arena_record` / `compare_run` on their own
 // wasm instance; the page's instance holds the `Trainer`.
 
 thread_local! {
@@ -1096,15 +1102,6 @@ pub extern "C" fn arena_record() -> i32 {
             }
             Err(e) => -(a.put(e) as i32),
         }
-    })
-}
-
-/// Worker: records a plain bot match (default mix); replay bytes in out.
-#[unsafe(no_mangle)]
-pub extern "C" fn record_match(seed: u32, minutes: f32, bots_n: u32) -> usize {
-    with(|a| {
-        a.out = train::record_match(seed as u64, minutes as f64, bots_n);
-        a.out.len()
     })
 }
 

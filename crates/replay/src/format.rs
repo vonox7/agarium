@@ -23,6 +23,9 @@ pub struct PlayerInfo {
     pub kind: String,
     pub genome: Vec<f32>,
     pub human: bool,
+    /// One life: never respawns (bots under test in training games).
+    /// Stored in the same byte as `human` (bit 1), so older replays read as before.
+    pub once: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -69,7 +72,8 @@ impl ReplayData {
         for _ in 0..r.var()? {
             let (name, strategy, kind) = (r.str()?, r.str()?, r.str()?);
             let genome = (0..r.var()?).map(|_| r.u32().map(f32::from_bits)).collect::<R<Vec<f32>>>()?;
-            players.push(PlayerInfo { name, strategy, kind, genome, human: r.u8()? != 0 });
+            let flags = r.u8()?;
+            players.push(PlayerInfo { name, strategy, kind, genome, human: flags & 1 != 0, once: flags & 2 != 0 });
         }
         let end_tick = r.var()? as u32;
         let mut checksums = Vec::new();
@@ -122,6 +126,11 @@ pub struct Recorder {
 }
 
 impl Recorder {
+    /// Player `i` gets one life (see [`PlayerInfo::once`]).
+    pub fn set_once(&mut self, i: usize) {
+        self.players[i].once = true;
+    }
+
     pub fn new(seed: u64, cfg: Config, think_interval: u32, players: Vec<PlayerInfo>) -> Self {
         let n = players.len();
         Recorder {
@@ -212,7 +221,7 @@ impl Recorder {
             for g in &p.genome {
                 w.u32(g.to_bits());
             }
-            w.u8(p.human as u8);
+            w.u8(p.human as u8 | (p.once as u8) << 1);
         }
         w.var(end_tick as u64);
         w.var(self.checksums.len() as u64);
@@ -247,7 +256,7 @@ impl ReplaySim {
             world: {
                 let mut w = World::new(data.cfg.clone(), data.seed, &data.names());
                 for (pl, info) in w.players.iter_mut().zip(&data.players) {
-                    pl.manual_respawn = info.human;
+                    pl.manual_respawn = info.human || info.once;
                 }
                 w
             },

@@ -209,15 +209,20 @@ button[data-tip], label.button[data-tip], label.chk[data-tip] { cursor: pointer;
 .card.start { width: min(660px, 94vw); min-width: 0; padding: 30px 34px 22px; background: rgba(13,19,38,.92); backdrop-filter: blur(10px); box-shadow: 0 20px 60px rgba(0,0,0,.55); }
 .card.start .sub { margin: 6px 0 22px; line-height: 1.45; }
 button.big { font-size: 17px; --py: 12px; padding-inline: 22px; border-radius: 10px; }
-#btnStart { width: 100%; }
 .controls { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 16px; margin: 10px 0 4px; font-size: 12px; color: var(--dim); }
 .mrow { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .mrow .big { flex: 1; }
 .mrow.small { margin-top: 12px; }
 .mrow.small button { font-size: 12px; --py: 5px; padding-inline: 10px; }
-.paths { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; margin-top: 22px; }
+.paths { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 10px; }
+.path.primary b { color: #fff; }
+.path.primary span { color: rgba(255,255,255,.8); }
+.path b:has(kbd) { display: inline-flex; align-items: center; gap: 8px; }
+.linkish { color: var(--accent); cursor: pointer; }
+.linkish:hover { text-decoration: underline; }
 .path { display: flex; flex-direction: column; gap: 4px; text-align: left; padding: 12px 14px; border-radius: 10px; background: rgba(40,54,96,.45); line-height: 1.35; }
-.path b { font-size: 14px; color: var(--text); }
+.path b { font-size: 16px; color: var(--text); }
+button.path { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; }
 .path span { font-size: 12px; color: var(--dim); }
 #custom { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 12px; }
 #custom summary { cursor: pointer; font-size: 13px; color: var(--text); user-select: none; }
@@ -286,7 +291,7 @@ button:disabled { opacity: .55; cursor: default; }
   .labgrid > aside, .labgrid > main { overflow: visible; }
   .labhead { flex-wrap: wrap; gap: 8px 16px; }
 }
-@media (max-width: 640px) { .paths { grid-template-columns: 1fr; } }
+@media (max-width: 640px) { .paths { grid-auto-flow: row; } }
 
 .lab .tabs { margin: 0; }
 .lab .tabs button { --py: 7px; padding-inline: 16px; font-size: 14px; }

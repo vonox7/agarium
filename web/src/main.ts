@@ -184,17 +184,23 @@ function renderMineChips(): void {
     .join('');
 }
 
-function startGame(): void {
+/** A live game against the custom-game roster: with you in it (Play), or
+ *  bots only (Watch: the same live game, just watched). */
+function startGame(watch = false): void {
   const roster = $<HTMLInputElement>('#roster').value.trim() || '200';
   writeIn(roster);
-  const r = W.start_play(+$<HTMLInputElement>('#seed').value >>> 0, Math.max(1, +$<HTMLInputElement>('#think').value || 3), 1);
+  const r = W.start_play(+$<HTMLInputElement>('#seed').value >>> 0, Math.max(1, +$<HTMLInputElement>('#think').value || 3), watch ? 0 : 1);
   if (r < 0) return showMenu(str(-r));
   localStorage.setItem('roster', roster);
   $<HTMLInputElement>('#seed').value = String(Math.floor(Math.random() * 1e6));
   setMode('play');
-  lastFollow = 0;
-  camMode = 'player';
   closeModals();
+  if (watch) {
+    setCam('leader');
+  } else {
+    lastFollow = 0;
+    camMode = 'player';
+  }
 }
 
 async function openReplay(bytes: Uint8Array): Promise<void> {
@@ -203,28 +209,6 @@ async function openReplay(bytes: Uint8Array): Promise<void> {
   const r = W.load_replay();
   if (r < 0) return showMenu(str(-r));
   await analyze();
-}
-
-/** A fresh 4-minute bot match, simulated in a worker (about 2 s). */
-async function openSample(): Promise<void> {
-  $('#menu').classList.add('hidden');
-  $('#loading').classList.remove('hidden');
-  $('#loading h2').textContent = 'Simulating a bot match…';
-  $('#loadText').textContent = '4 minutes of 200 bots, as fast as this computer can.';
-  const bar = $('#loadBar');
-  const t0 = performance.now();
-  const tick = setInterval(() => { bar.style.width = `${Math.min(95, ((performance.now() - t0) / 2500) * 100)}%`; }, 50);
-  try {
-    const r = await pool.run({ type: 'match', seed: Math.floor(Math.random() * 1e9), minutes: 4, bots: 200 });
-    $('#loading h2').textContent = 'Analyzing replay…';
-    await openReplay(r.bytes!);
-  } catch (e) {
-    $('#loading').classList.add('hidden');
-    showMenu(e instanceof Error ? e.message : String(e));
-  } finally {
-    clearInterval(tick);
-    $('#loading h2').textContent = 'Analyzing replay…';
-  }
 }
 
 /** Re-simulates the whole replay in chunks (keyframes + statistics) with a progress bar. */
@@ -254,6 +238,7 @@ function showMenu(err = ''): void {
   const inGame = mode === 'play' || mode === 'replay';
   $('#mGame').classList.toggle('hidden', !inGame);
   $('#mStart').classList.toggle('hidden', inGame);
+  $('#btnStart').classList.toggle('hidden', inGame);
   $('#menu').classList.toggle('dim-bg', inGame);
   $('#menu').classList.remove('hidden');
   hideTip();
@@ -375,13 +360,13 @@ function giveUp(): void {
 // ---- input -------------------------------------------------------------
 
 function bindUi(): void {
-  $('#btnStart').onclick = startGame;
-  $('#btnNew').onclick = startGame;
+  $('#btnStart').onclick = () => startGame();
+  $('#btnNew').onclick = () => startGame(botsOnly());
   $('#roster').onkeydown = (e) => { if (e.key === 'Enter') startGame(); };
   for (const b of document.querySelectorAll<HTMLElement>('#presets [data-algo]')) {
     const a = b.dataset.algo!;
     b.dataset.tip = a === 'field' ? `${algorithmTip('field')}\nEach button adds 20 bots with that strategy.`
-      : a === 'neural' ? '**Algorithms:** {neural} and {radar}\nTwo small neural nets, with default weights.\nTrain better weights in the **Training lab**.'
+      : a === 'neural' ? '**Algorithms:** {neural} and {radar}\nTwo small neural nets.\n{radar} runs weights tuned in the **Training lab**; {radar-base} is its hand-made original.'
       : '**Baseline**\n{random}: moves at random. Any real strategy must beat it.';
   }
   for (const b of document.querySelectorAll<HTMLElement>('#presets [data-p]')) {
@@ -398,7 +383,7 @@ function bindUi(): void {
   };
   $('#btnHelp').onclick = () => $('#legend').classList.toggle('hidden');
   $('#btnCloseLegend').onclick = () => $('#legend').classList.add('hidden');
-  $('#btnSample').onclick = () => void openSample();
+  $('#btnSample').onclick = () => startGame(true);
   $('#btnLab').onclick = () => { $('#menu').classList.add('hidden'); openLab(); applyPause(); };
   $('#btnCloseLab').onclick = closeModals;
   $('#btnResume').onclick = closeModals;

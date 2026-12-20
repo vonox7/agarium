@@ -3,10 +3,7 @@
 // several games run at once on different cores.
 import type { AgariumExports } from './types';
 
-export type WorkerJob = { id: number; strategies?: string } & (
-  | { type: 'run' | 'record' | 'compare' | 'compareRecord'; job: string }
-  | { type: 'match'; seed: number; minutes: number; bots: number }
-);
+export type WorkerJob = { id: number; strategies?: string; type: 'run' | 'record' | 'compare' | 'compareRecord'; job: string };
 export type WorkerResult = { id: number; ok: true; text?: string; bytes?: Uint8Array; ms: number } | { id: number; ok: false; error: string };
 
 const dec = new TextDecoder();
@@ -47,13 +44,8 @@ scope.onmessage = async (e) => {
       if (s < 0) throw new Error(dec.decode(out(-s)));
       strategies = m.strategies;
     }
-    let r: number;
-    if (m.type === 'match') {
-      r = W.record_match(m.seed, m.minutes, m.bots);
-    } else {
-      put(m.job);
-      r = m.type === 'run' ? W.arena_run() : m.type === 'record' ? W.arena_record() : m.type === 'compare' ? W.compare_run() : W.compare_record();
-    }
+    put(m.job);
+    const r = m.type === 'run' ? W.arena_run() : m.type === 'record' ? W.arena_record() : m.type === 'compare' ? W.compare_run() : W.compare_record();
     if (r < 0) throw new Error(dec.decode(out(-r)));
     const ms = performance.now() - t0;
     if (m.type === 'run' || m.type === 'compare') scope.postMessage({ id: m.id, ok: true, text: dec.decode(out(r)), ms });

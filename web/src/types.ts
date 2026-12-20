@@ -52,7 +52,6 @@ export interface AgariumExports {
   /** Job text in in_buf; replay bytes in out. */
   arena_record(): number;
   /** A plain bot match recording; replay bytes in out. */
-  record_match(seed: number, minutes: number, bots: number): number;
   // ---- training (page) ----
   /** Settings text in in_buf. 1 = ok, negative = -(error length). */
   train_new(): number;
