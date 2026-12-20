@@ -1,0 +1,18 @@
+# Tuned hunter, trained in the Agarium training lab (evolution strategy).
+# Started from the built-in hunter; 45 generations of 12 games each.
+# Test: 1.908x +- 0.137 the previous built-in hunter over 24 fresh 2-minute games (z = 6.6).
+# Score: time alive + leaderboard place (1st 1, 2nd 1/2...) + size, each relative to the average player.
+# The newest file in this folder replaces the built-in genome; see crates/bots/presets/README.md.
+kind = field
+label = hunter
+food = 2.1902874
+prey = 1.470074
+threat = 7.6727033
+threat_margin = 442.33368
+virus = 0.7371959
+wall = 2.966494
+wall_margin = 140.5919
+hide = 0.27025148
+split_kill = 1
+split_max_cells = 4.237971
+split_min_prey = 0.10159179
