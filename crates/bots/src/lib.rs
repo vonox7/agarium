@@ -477,10 +477,11 @@ mod upgrade_tests {
             let names: Vec<String> = genes(kind).unwrap()[old..].iter().map(|g| g.name.clone()).collect();
             assert_eq!(names, ["threat_slack", "prey_slack"], "{kind}");
         }
-        // Every built-in starts at the eat rule.
+        // Every hand-made built-in starts at the eat rule (tuned ones may have
+        // learned slacks).
         for p in presets() {
             let s = preset(&p).unwrap();
-            if s.kind != "random" {
+            if s.kind != "random" && !is_tuned(&p) {
                 assert_eq!(s.genome.len(), genes(&s.kind).unwrap().len(), "{p}");
                 assert_eq!(&s.genome[s.genome.len() - 2..], &[0.0, 0.0], "{p}");
             }
