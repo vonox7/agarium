@@ -200,6 +200,27 @@ fn compare_scores_each_strategy_and_custom_names_work() {
     bots::set_custom(Vec::new());
 }
 
+/// A comparison scored every so often is, at each snapshot, exactly the
+/// shorter game with the same seed: the length sweep in Compare relies on it.
+#[test]
+fn compare_curve_snapshots_equal_shorter_games() {
+    use replay::train::Compare;
+    let roster = "farmer:6, hunter:6, coward:6".to_string();
+    let c = Compare { seed: 9, ticks: 700, roster: roster.clone(), once: vec![] };
+    let curve = c.run_curve(250, 200).unwrap();
+    let at: Vec<u32> = curve.iter().map(|s| s.0).collect();
+    assert_eq!(at, [250, 450, 650, 700]);
+    for (t, snap) in &curve {
+        let short = Compare { seed: 9, ticks: *t, roster: roster.clone(), once: vec![] }.run().unwrap();
+        assert_eq!(snap.len(), short.len());
+        for (a, b) in snap.iter().zip(&short) {
+            assert_eq!((&a.0, a.1, a.3), (&b.0, b.1, b.3));
+            assert_eq!(a.2.rel, b.2.rel, "{} at {t}", a.0);
+            assert_eq!(a.2.raw, b.2.raw, "{} at {t}", a.0);
+        }
+    }
+}
+
 /// Bots under test in training games have one life: once eaten they stay
 /// out, their "alive" part drops below 1, and their replays re-simulate
 /// exactly (the flag is stored in the replay).

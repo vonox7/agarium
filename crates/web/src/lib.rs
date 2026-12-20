@@ -1298,8 +1298,17 @@ pub extern "C" fn strategy_text() -> usize {
 pub extern "C" fn compare_run() -> i32 {
     with(|a| {
         let text = input_text(a);
-        match train::Compare::parse(&text).and_then(|c| c.run()) {
-            Ok(r) => a.put(train::compare_to_text(&r)) as i32,
+        // Optional `curve=<from>,<every>` (ticks): also scored at shorter lengths.
+        let curve = text.lines().find_map(|l| l.strip_prefix("curve=")).and_then(|v| {
+            let (f, e) = v.split_once(',')?;
+            Some((f.trim().parse::<u32>().ok()?, e.trim().parse::<u32>().ok()?))
+        });
+        let r = train::Compare::parse(&text).and_then(|c| match curve {
+            Some((f, e)) => c.run_curve(f, e).map(|r| train::compare_curve_to_text(&r)),
+            None => c.run().map(|r| train::compare_to_text(&r)),
+        });
+        match r {
+            Ok(t) => a.put(t) as i32,
             Err(e) => -(a.put(e) as i32),
         }
     })

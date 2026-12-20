@@ -1195,11 +1195,20 @@ impl Compare {
 
     /// Per strategy, in roster order: (label, number of bots, score, virus pops per bot).
     pub fn run(&self) -> Result<Vec<(String, u32, Score, f64)>, String> {
+        Ok(self.run_curve(0, 0)?.pop().map(|(_, r)| r).unwrap_or_default())
+    }
+
+    /// Like `run`, but also scored as if the game had ended after `from`,
+    /// `from + every`, ... ticks (and always at the end): the score of a
+    /// shorter game with the same seed, since the game and the scoring do not
+    /// depend on its length. `every = 0`: only at the end.
+    pub fn run_curve(&self, from: u32, every: u32) -> Result<Vec<(u32, Vec<(String, u32, Score, f64)>)>, String> {
         let mut m = self.start()?;
         let mut sc = Scorer::new(m.world.players.len(), m.world.cfg.tick_rate);
         // Virus pops in the first life only, like the score.
         let mut first_pops = vec![0u32; m.world.players.len()];
-        for _ in 0..self.ticks {
+        let mut out = Vec::new();
+        for t in 1..=self.ticks {
             m.step();
             sc.observe(&m.world);
             for (f, p) in first_pops.iter_mut().zip(&m.world.players) {
@@ -1207,7 +1216,15 @@ impl Compare {
                     *f = p.stats.virus_pops;
                 }
             }
+            let snap = every > 0 && t >= from && (t - from).is_multiple_of(every);
+            if snap || t == self.ticks {
+                out.push((t, Self::summary(&m, &sc, &first_pops)));
+            }
         }
+        Ok(out)
+    }
+
+    fn summary(m: &Match, sc: &Scorer, first_pops: &[u32]) -> Vec<(String, u32, Score, f64)> {
         let n = m.info.len();
         let mut avg = [0.0f64; 3];
         for i in 0..n {
@@ -1235,7 +1252,7 @@ impl Compare {
             e.2 = Score { rel: e.2.rel.map(|v| v / k), raw: e.2.raw.map(|v| v / k) };
             e.3 /= k;
         }
-        Ok(out)
+        out
     }
 
     pub fn record(&self) -> Result<Vec<u8>, String> {
@@ -1245,6 +1262,16 @@ impl Compare {
         }
         Ok(m.replay_bytes())
     }
+}
+
+/// Per snapshot of `Compare::run_curve`: a line `@<ticks>`, then its `compare_to_text`.
+pub fn compare_curve_to_text(r: &[(u32, Vec<(String, u32, Score, f64)>)]) -> String {
+    let mut o = String::new();
+    for (t, s) in r {
+        let _ = writeln!(o, "@{t}");
+        o.push_str(&compare_to_text(s));
+    }
+    o
 }
 
 /// One line per strategy: label, bots, the six score numbers, virus pops per bot (tab-separated).

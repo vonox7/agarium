@@ -474,6 +474,11 @@ svg.cmpchart .mean circle { stroke: var(--bg); stroke-width: 2; }
 svg.cmpchart .mean text { fill: var(--text); font-size: 15px; font-weight: 600; paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
 svg.cmpchart .band { fill-opacity: .14; stroke: none; }
 svg.cmpchart .ln { fill: none; stroke-width: 2; stroke-linejoin: round; }
+svg.cmpchart .lp { stroke: var(--bg); stroke-width: 1; }
+svg.cmpchart .lp:hover { r: 5; }
+svg.cmpchart .lab { font-size: 14px; font-weight: 600; paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
+.cmpwide { margin: 22px 0 0; min-width: 0; }
+.cmpwide figcaption { font-size: 13px; margin-bottom: 6px; }
 svg.cmpchart .win { fill: rgba(255,255,255,.04); stroke: rgba(255,255,255,.15); stroke-dasharray: 2 3; }
 
 

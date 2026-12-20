@@ -45,8 +45,10 @@ let minutes = 2;
 let perStrat = 20;
 let running = false;
 let stopping = false;
-/** Finished games in the order they finished: game index + per strategy [rel alive, place, size, raw alive, place, size, pops]. */
-let finished: { k: number; per: Map<string, number[]> }[] = [];
+/** Per strategy [rel alive, place, size, raw alive, place, size, pops]. */
+type Per = Map<string, number[]>;
+/** Finished games in the order they finished: game index, per strategy at the end, and the same as if the game had ended after `t` seconds. */
+let finished: { k: number; per: Per; curve: { t: number; per: Per }[] }[] = [];
 let order: string[] = [];
 let jobs: string[] = [];
 let runId = 0;
@@ -55,6 +57,12 @@ let verdict = '';
 let streak = 0;
 let axX = localStorage.getItem('cmpX') ?? 'pops';
 let axY = localStorage.getItem('cmpY') ?? 'score';
+let axL = localStorage.getItem('cmpL') ?? 'score';
+let lenRank = localStorage.getItem('cmpLR') === '1';
+/** Length sweep: scored as if each game had ended after CURVE_FROM, +CURVE_EVERY, ... seconds. */
+const CURVE_FROM = 30;
+const CURVE_EVERY = 10;
+const TICK_RATE = 25;
 
 export function initCompare(h: CompareHooks): void {
   H = h;
@@ -83,7 +91,10 @@ export function initCompare(h: CompareHooks): void {
     const t = e.target as Element;
     const ax = t.closest<HTMLElement>('[data-ax]');
     if (ax) {
-      if (ax.dataset.ax === 'x') { axX = ax.dataset.m!; localStorage.setItem('cmpX', axX); } else { axY = ax.dataset.m!; localStorage.setItem('cmpY', axY); }
+      if (ax.dataset.ax === 'x') { axX = ax.dataset.m!; localStorage.setItem('cmpX', axX); }
+      else if (ax.dataset.ax === 'l') { axL = ax.dataset.m!; localStorage.setItem('cmpL', axL); }
+      else if (ax.dataset.ax === 'r') { lenRank = ax.dataset.m === '1'; localStorage.setItem('cmpLR', lenRank ? '1' : '0'); }
+      else { axY = ax.dataset.m!; localStorage.setItem('cmpY', axY); }
       renderResults();
       return;
     }
@@ -199,17 +210,18 @@ async function run(): Promise<void> {
   const worker = async (): Promise<void> => {
     while (id === runId && !stopping && !error && jobs.length < limit) {
       const k = jobs.length;
-      const job = `seed=${base + k}\nticks=${minutes * 60 * 25}\nroster=${roster}\n`;
+      const job = `seed=${base + k}\nticks=${minutes * 60 * TICK_RATE}\nroster=${roster}\n`;
       jobs.push(job);
       try {
-        const r = await H.pool.run({ type: 'compare', job });
+        const r = await H.pool.run({ type: 'compare', job: `${job}curve=${CURVE_FROM * TICK_RATE},${CURVE_EVERY * TICK_RATE}\n` });
         if (id !== runId) return;
-        const per = new Map<string, number[]>();
+        const curve: { t: number; per: Per }[] = [];
         for (const line of r.text!.trim().split('\n')) {
+          if (line.startsWith('@')) { curve.push({ t: +line.slice(1) / TICK_RATE, per: new Map() }); continue; }
           const [label, , nums, pops] = line.split('\t');
-          per.set(label, [...nums.split(' ').map(Number), Number(pops ?? 0)]);
+          curve[curve.length - 1].per.set(label, [...nums.split(' ').map(Number), Number(pops ?? 0)]);
         }
-        finished.push({ k, per });
+        finished.push({ k, per: curve[curve.length - 1].per, curve });
         if (!games && !stopping) {
           const s = settled();
           if (s) { verdict = s; stopping = true; }
@@ -274,11 +286,73 @@ function renderResults(): void {
         ${convergence(rows.map((r) => r.n))}
       </figure>
     </div>
+    ${lengthChart(rows.map((r) => r.n), w)}
     ${!running && jobs.length ? `<div class="labgames"><span class="hint">Watch a game:</span> ${finished.map((f) => f.k).sort((a, b) => a - b).map((k) => `<button data-game="${k}">Game ${k + 1}</button>`).join('')}</div>` : ''}`;
 }
 
-function axisPick(ax: 'x' | 'y', cur: string): string {
-  return `<span class="seg sm">${METRICS.map((m) => `<button data-ax="${ax}" data-m="${m.id}" class="${m.id === cur ? 'on' : ''}" data-tip="**${m.label}**\n${m.tip}">${m.label}</button>`).join('')}</span><span class="hint">${ax === 'y' ? '(up)' : '(right)'}</span>`;
+function axisPick(ax: 'x' | 'y' | 'l', cur: string): string {
+  return `<span class="seg sm">${METRICS.map((m) => `<button data-ax="${ax}" data-m="${m.id}" class="${m.id === cur ? 'on' : ''}" data-tip="**${m.label}**\n${m.tip}">${m.label}</button>`).join('')}</span>${ax === 'l' ? '' : `<span class="hint">${ax === 'y' ? '(up)' : '(right)'}</span>`}`;
+}
+
+const clock = (s: number): string => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+
+/** Each strategy's average (± typical error) of a metric, as if every game had ended after t seconds. */
+function lengthChart(names: string[], w: [number, number, number]): string {
+  const ts = [...new Set(finished.flatMap((f) => f.curve.map((c) => c.t)))].sort((a, b) => a - b);
+  if (ts.length < 2) return '';
+  const m = METRICS.find((x) => x.id === axL) ?? METRICS[0];
+  const series = names.map((n) => ({
+    n,
+    pts: ts.map((t) => {
+      const xs = finished.map((f) => f.curve.find((c) => c.t === t)?.per.get(n)).filter((v): v is number[] => !!v).map((v) => metric(v, m.id, w));
+      const [mean, se] = meanSe(xs);
+      return { t, mean, se, k: xs.length };
+    }),
+  }));
+  // Rank at each length (1 = best average); ties share the better rank.
+  const rankAt = (i: number, mean: number): number => 1 + series.filter((s) => s.pts[i].mean > mean + 1e-12).length;
+  const caption = lenRank
+    ? `<b>Rank over game length</b> <span class="hint">1 = best average ${esc(m.label.toLowerCase())} if every game had ended then · games are scored every ${CURVE_EVERY} s from ${clock(CURVE_FROM)}, so each game gives every length</span>`
+    : `<b>Over game length</b> <span class="hint">average ${esc(m.label.toLowerCase())} if every game had ended then, band = ±2 typical errors · games are scored every ${CURVE_EVERY} s from ${clock(CURVE_FROM)}, so each game gives every length</span>`;
+  const picks = `<div class="cmpaxes">${axisPick('l', axL)}<span class="seg sm"><button data-ax="r" data-m="0" class="${lenRank ? '' : 'on'}">Value</button><button data-ax="r" data-m="1" class="${lenRank ? 'on' : ''}" data-tip="**Rank**\nWho leads at which game length">Rank</button></span></div>`;
+  const W = CW * 1.6, R = 110;
+  const t0 = ts[0], t1 = ts[ts.length - 1];
+  let lo: number, hi: number;
+  if (lenRank) { lo = 0.5; hi = names.length + 0.5; }
+  else {
+    const vals = series.flatMap((s) => s.pts.filter((p) => p.k).flatMap((p) => [p.mean - 2 * p.se, p.mean + 2 * p.se]));
+    lo = Math.max(0, Math.min(...vals)); hi = Math.max(...vals);
+    const d = (hi - lo || 0.2) * 0.06; lo = Math.max(0, lo - d); hi += d;
+  }
+  const px = (t: number) => PL + ((t - t0) / (t1 - t0 || 1)) * (W - PL - R);
+  const py = lenRank ? (v: number) => PT + ((v - lo) / (hi - lo)) * (CH - PT - PB) : (v: number) => PT + (1 - (v - lo) / (hi - lo || 1)) * (CH - PT - PB);
+  let s = '';
+  const yt = lenRank ? names.map((_, i) => i + 1) : ticks(lo, hi);
+  for (const t of yt) s += `<line class="gr" x1="${PL}" x2="${W - R}" y1="${py(t)}" y2="${py(t)}"/><text class="tk" x="${PL - 6}" y="${py(t) + 4}" text-anchor="end">${lenRank ? `#${t}` : m.fmt(t)}</text>`;
+  const step = ts.length > 20 ? 60 : 30;
+  for (const t of ts.filter((t) => t % step === 0 || t === t0)) s += `<line class="gr" y1="${PT}" y2="${CH - PB}" x1="${px(t)}" x2="${px(t)}"/><text class="tk" y="${CH - PB + 19}" x="${px(t)}" text-anchor="middle">${clock(t)}</text>`;
+  s += `<text class="al" x="${W - R}" y="${CH - 4}" text-anchor="end">game length →</text><text class="al" x="${PL}" y="${PT - 8}">↑ ${lenRank ? 'rank' : esc(m.label)}</text>`;
+  if (!lenRank && m.id !== 'pops' && lo < 1 && hi > 1) s += `<line class="one" y1="${py(1)}" y2="${py(1)}" x1="${PL}" x2="${W - R}"/>`;
+  const ends: { n: string; y: number }[] = [];
+  for (const { n, pts } of series) {
+    const c = colorOf(n);
+    const ok = pts.map((p, i) => ({ ...p, i })).filter((p) => p.k);
+    const y = (p: { i: number; mean: number }) => (lenRank ? py(rankAt(p.i, p.mean)) : py(p.mean));
+    if (!lenRank && ok.length > 1 && finished.length >= 3) {
+      const top = ok.map((p) => `${px(p.t).toFixed(1)},${py(p.mean + 2 * p.se).toFixed(1)}`);
+      const bot = ok.map((p) => `${px(p.t).toFixed(1)},${py(Math.max(lo, p.mean - 2 * p.se)).toFixed(1)}`).reverse();
+      s += `<polygon class="band" points="${[...top, ...bot].join(' ')}" fill="${c}"/>`;
+    }
+    s += `<polyline class="ln" points="${ok.map((p) => `${px(p.t).toFixed(1)},${y(p).toFixed(1)}`).join(' ')}" stroke="${c}"/>`;
+    for (const p of ok) s += `<circle class="lp" cx="${px(p.t).toFixed(1)}" cy="${y(p).toFixed(1)}" r="3" fill="${c}" data-tip="**${esc(n)}** · games of ${clock(p.t)}\n${m.label}: ${m.fmt(p.mean)} ± ${m.fmt(p.se)}\nRank #${rankAt(p.i, p.mean)} of ${names.length} · ${p.k} games"/>`;
+    const last = ok[ok.length - 1];
+    if (last) ends.push({ n, y: y(last) });
+  }
+  // End labels, nudged apart so they do not overlap.
+  ends.sort((a, b) => a.y - b.y);
+  for (let i = 1; i < ends.length; i++) ends[i].y = Math.max(ends[i].y, ends[i - 1].y + 15);
+  for (const e of ends) s += `<text class="lab" x="${W - R + 8}" y="${(e.y + 5).toFixed(1)}" fill="${colorOf(e.n)}">${esc(e.n)}</text>`;
+  return `<figure class="cmpwide"><figcaption>${caption}</figcaption>${picks}<svg class="cmpchart" viewBox="0 0 ${W} ${CH + Math.max(0, (ends[ends.length - 1]?.y ?? 0) - CH + PB)}" role="img" aria-label="${esc(m.label)} per strategy over game length">${s}</svg></figure>`;
 }
 
 const CW = 640, CH = 340, PL = 50, PR = 14, PT = 22, PB = 38;
