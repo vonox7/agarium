@@ -78,7 +78,7 @@ async function boot(): Promise<void> {
 function goTo(r: string): void {
   if (r === 'play' || r === 'watch') {
     const watch = r === 'watch';
-    if (mode === 'play' && botsOnly() === watch) closeModals(); else startGame(watch);
+    if ((mode === 'play' && botsOnly() === watch) || (rewound && watch)) closeModals(); else startGame(watch);
   } else if (r === 'replay') {
     if (mode === 'replay') closeModals(); else showMenu();
   } else if (r === 'report') {
@@ -107,7 +107,7 @@ function syncRoute(): void {
   if (!$('#lab').classList.contains('hidden')) return; // the lab sets its own (tab, compare picks)
   if (!$('#menu').classList.contains('hidden')) return setRoute('');
   if (!$('#report').classList.contains('hidden')) return setRoute('report');
-  setRoute(mode === 'replay' ? 'replay' : mode === 'play' ? (botsOnly() ? 'watch' : 'play') : '');
+  setRoute(rewound ? 'watch' : mode === 'replay' ? 'replay' : mode === 'play' ? (botsOnly() ? 'watch' : 'play') : '');
 }
 
 // ---- modes -------------------------------------------------------------
@@ -123,14 +123,23 @@ let spectating = false;
 let extendPending = false;
 /** Lives match: the winner banner was closed. */
 let winnerShown = false;
+/** Watching bots, rewound: a replay of the live game, which waits at the replay's end. */
+let rewound = false;
+/** Playback speed of the live game before the rewind (restored on going live). */
+let liveSpeed = 1;
+/** Slow motion right after a rewind. */
+const REWIND_SPEED = 0.25;
 
-function setMode(m: Mode): void {
+function setMode(m: Mode, rewind = false): void {
   mode = m;
   players = m === 'idle' ? [] : json<PlayerMeta[]>(W.names());
   // A live game with no human in it is only watched.
   spectating = botsOnly();
   extendPending = false;
   winnerShown = false;
+  rewound = rewind;
+  cellBrain = shownBrain = null;
+  $<HTMLSelectElement>('#speed').value = String(json<Hud>(W.hud()).speed ?? 1);
   $('#btnExtend').classList.add('hidden');
   $('#winner').classList.add('hidden');
   syncBodyClass();
@@ -141,7 +150,7 @@ function setMode(m: Mode): void {
 }
 
 function syncBodyClass(): void {
-  document.body.className = `mode-${mode}${spectating ? ' spectating' : ''}${botsOnly() ? ' botsonly' : ''}`;
+  document.body.className = `mode-${mode}${spectating ? ' spectating' : ''}${botsOnly() ? ' botsonly' : ''}${rewound ? ' rewound' : ''}`;
 }
 
 const botsOnly = (): boolean => mode === 'play' && !players.some((p) => p.human);
@@ -160,6 +169,49 @@ function extendLive(): void {
   const keep = camMode;
   setMode('play');
   if (keep === 'leader' || keep === 'map') setCam(keep); else if (lastFollow >= 0) followPlayer(lastFollow);
+}
+
+let rewinding = false;
+
+/** Freeze the match and use the normal replay controls on its recording. */
+async function rewind(secs: number): Promise<void> {
+  if (rewinding || !botsOnly()) return;
+  const live = json<Hud>(W.hud());
+  if (!live.tick) return;
+  liveSpeed = live.speed;
+  const r = W.rewind_live();
+  if (r < 0) return showMenu(str(-r));
+  setMode('replay', true);
+  rewinding = true;
+  try { await preprocessAll(); } finally { rewinding = false; }
+  if (!rewound) return;
+  hud = json<Hud>(W.hud());
+  if (hud.error) {
+    const error = hud.error;
+    goLive();
+    return showMenu(error);
+  }
+  W.seek(Math.max(0, hud.end - secs * hud.rate));
+  setSpeed(REWIND_SPEED);
+  setCam(camMode);
+  hud = json<Hud>(W.hud());
+  setPaused(live.paused);
+}
+
+function goLive(): void {
+  if (!rewound || rewinding) return;
+  const r = W.resume_live();
+  if (r < 0) return showMenu(str(-r));
+  setMode('play');
+  setSpeed(liveSpeed);
+  setCam(camMode);
+  hud = json<Hud>(W.hud());
+}
+
+function setSpeed(s: number): void {
+  const sel = $<HTMLSelectElement>('#speed');
+  sel.value = String(s);
+  W.set_speed(+sel.value || 1);
 }
 
 /** Can the user steer the camera and pick players? (Not while playing alive.) */
@@ -306,17 +358,7 @@ async function openReplay(bytes: Uint8Array): Promise<void> {
 async function analyze(): Promise<void> {
   setMode('replay');
   closeModals();
-  $('#loading').classList.remove('hidden');
-  const t0 = performance.now();
-  for (;;) {
-    const p = W.preprocess(1500);
-    $('#loadBar').style.width = (p * 100).toFixed(1) + '%';
-    $('#loadText').textContent = `Re-simulating every tick to build keyframes and statistics… ${(p * 100).toFixed(0)}%`;
-    if (p >= 1) break;
-    await nextFrame();
-  }
-  console.log(`replay analyzed in ${(performance.now() - t0).toFixed(0)} ms`);
-  $('#loading').classList.add('hidden');
+  await preprocessAll();
   hud = json<Hud>(W.hud());
   if (hud.error) return showMenu(hud.error);
   // Your own game: follow you. A bot match: follow its winner (the leader at
@@ -331,6 +373,20 @@ async function analyze(): Promise<void> {
     if (winner != null) followPlayer(winner); else setCam('leader');
   }
   setPaused(false);
+}
+
+async function preprocessAll(): Promise<void> {
+  $('#loading').classList.remove('hidden');
+  const t0 = performance.now();
+  for (;;) {
+    const p = W.preprocess(1500);
+    $('#loadBar').style.width = (p * 100).toFixed(1) + '%';
+    $('#loadText').textContent = `Re-simulating every tick to build keyframes and statistics… ${(p * 100).toFixed(0)}%`;
+    if (p >= 1) break;
+    await nextFrame();
+  }
+  console.log(`replay analyzed in ${(performance.now() - t0).toFixed(0)} ms`);
+  $('#loading').classList.add('hidden');
 }
 
 function showMenu(err = ''): void {
@@ -464,7 +520,7 @@ function giveUp(): void {
 
 function bindUi(): void {
   $('#btnStart').onclick = () => startGame();
-  $('#btnNew').onclick = () => startGame(botsOnly());
+  $('#btnNew').onclick = () => startGame(botsOnly() || rewound);
   $('#opponents').onkeydown = (e) => { if (e.key === 'Enter') startGame(); };
   $('#opponents').oninput = syncBotPick;
   $('#botPick').onclick = (e) => {
@@ -501,6 +557,8 @@ function bindUi(): void {
   $('#btnRejoin').onclick = retry;
   $('#btnGiveUp').onclick = giveUp;
   $('#btnExtend').onclick = extendLive;
+  $('#btnRewind').onclick = () => void rewind(10);
+  $('#btnLive').onclick = goLive;
   $('#btnWinReport').onclick = () => { $('#winner').classList.add('hidden'); openReport(); };
   $('#btnWinClose').onclick = () => $('#winner').classList.add('hidden');
   $('#camCtl').onclick = (e) => {
@@ -555,6 +613,7 @@ function bindUi(): void {
     const t = e.target as HTMLElement;
     if ((t instanceof HTMLInputElement && t.type !== 'range' && t.type !== 'checkbox') || t instanceof HTMLSelectElement) return;
     const menuOpen = !$('#menu').classList.contains('hidden');
+    if (rewinding) return;
     if (e.key === 'Escape') {
       if (anyModalOpen()) { if (mode === 'play' || mode === 'replay' || !$('#lab').classList.contains('hidden')) closeModals(); }
       else showMenu();
@@ -571,6 +630,7 @@ function bindUi(): void {
     const dead = mode === 'play' && hud?.human && !hud.human.alive;
     if (mode === 'play' && botsOnly()) {
       if (e.code === 'Space' || e.code === 'KeyP') { setPaused(!paused); e.preventDefault(); }
+      if (e.code === 'ArrowLeft' || e.code === 'Backspace') { void rewind(e.code === 'ArrowLeft' ? 5 : 10); e.preventDefault(); }
     } else if (mode === 'play') {
       if (e.code === 'KeyP') setPaused(!paused);
       if (dead && e.key === 'Enter') { retry(); e.preventDefault(); }
@@ -582,8 +642,12 @@ function bindUi(): void {
     } else if (mode === 'replay' && hud) {
       const step = hud.rate * 5;
       if (e.code === 'Space') { setPaused(!paused); e.preventDefault(); }
-      if (e.code === 'ArrowRight') W.seek(hud.tick + step);
-      if (e.code === 'ArrowLeft') W.seek(Math.max(0, hud.tick - step));
+      if (e.code === 'ArrowRight' || e.code === 'ArrowLeft' || (rewound && e.code === 'Backspace')) {
+        const delta = e.code === 'ArrowRight' ? step : e.code === 'Backspace' ? -2 * step : -step;
+        W.seek(Math.max(0, hud.tick + delta));
+        e.preventDefault();
+      }
+      if (rewound && (e.code === 'Enter' || e.code === 'End')) { goLive(); e.preventDefault(); }
     }
     // ↑ / ↓: follow the next bigger / smaller player on the leaderboard.
     if ((canWatch() || (mode === 'play' && botsOnly())) && hud && (e.code === 'ArrowUp' || e.code === 'ArrowDown')) {
@@ -891,8 +955,10 @@ function updateHud(n: number): void {
     const seek = $<HTMLInputElement>('#seek');
     seek.max = String(hud.end);
     if (document.activeElement !== seek) seek.value = String(hud.tick);
-    $('#time').textContent = `${fmtTime(hud.tick / hud.rate)} / ${fmtTime(hud.end / hud.rate)}`;
-    if (hud.tick >= hud.end && !paused) setPaused(true);
+    $('#time').textContent = rewound ? `${fmtTime(hud.tick / hud.rate)} · live ${fmtTime(hud.end / hud.rate)}` : `${fmtTime(hud.tick / hud.rate)} / ${fmtTime(hud.end / hud.rate)}`;
+    // Rewound: caught up with the frozen live game, so it carries on.
+    if (rewound && !paused && hud.tick >= hud.end) goLive();
+    else if (hud.tick >= hud.end && !paused) setPaused(true);
   }
   if (!$('#perf').classList.contains('hidden')) {
     $('#perf').innerHTML =

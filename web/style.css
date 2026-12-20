@@ -84,6 +84,13 @@ body.mode-replay #lbList .row:hover, body.spectating #lbList .row:hover { backgr
 #lbHead:empty { display: none; }
 body.mode-play.botsonly #replayCtl.replay-only { display: flex !important; }
 body.botsonly #seek, body.botsonly #btnRejoin { display: none; }
+/* Rewind: only while watching bots live; back to live: only while rewound. */
+#btnRewind, #btnLive, #legend .keys.watch-only { display: none; }
+body.mode-play.botsonly #btnRewind, body.rewound #btnLive { display: inline-flex; }
+body.mode-play.botsonly #legend .keys.watch-only, body.rewound #legend .keys.watch-only { display: flex; }
+body.rewound #legend .keys.replay-only { display: none; }
+body.rewound #replayCtl { flex-wrap: wrap; }
+body.rewound #btnLive { white-space: nowrap; padding: 5px 10px; }
 #btnExtend { white-space: nowrap; padding: 5px 10px; }
 #death .dsub { color: var(--dim); font-size: 13px; margin: 6px 0 16px; font-variant-numeric: tabular-nums; }
 #death .dbtns, #winner .dbtns { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }

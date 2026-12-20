@@ -260,6 +260,9 @@ struct App {
     /// Replay mode: a fresh copy of the followed bot, fed the replayed
     /// observations so its "brain" can be inspected live.
     shadow: Option<(u32, Box<dyn Agent>)>,
+    /// Watching bots, rewound: the live match, set aside (frozen) while its
+    /// recording plays as a replay. `resume_live` puts it back as it was.
+    live: Option<Box<PlayState>>,
 }
 
 thread_local! {
@@ -297,6 +300,7 @@ impl App {
             strat_colors: Vec::new(),
             sim_ms: 0.0,
             shadow: None,
+            live: None,
         }
     }
 
@@ -321,6 +325,7 @@ impl App {
         if strategies.is_empty() {
             return Err("the roster is empty".into());
         }
+        self.live = None;
         let m = Match::with_bots(Config::default(), seed, &strategies, human.then_some("You"), think);
         let an = Analyzer::new(&m.info, m.world.cfg.tick_rate);
         self.strat_colors = m.info.iter().enumerate().map(|(i, p)| player_shade(strategy_color(&p.strategy), i)).collect();
@@ -333,6 +338,7 @@ impl App {
 
     fn load_replay(&mut self, bytes: &[u8]) -> Result<(), String> {
         let data = ReplayData::decode(bytes)?;
+        self.live = None;
         let sim = ReplaySim::new(&data);
         let an = Analyzer::new(&data.players, data.cfg.tick_rate);
         self.strat_colors = data.players.iter().enumerate().map(|(i, p)| player_shade(strategy_color(&p.strategy), i)).collect();
@@ -380,6 +386,8 @@ impl App {
 
     fn seek(&mut self, tick: u32) {
         let Mode::Replay(r) = &mut self.mode else { return };
+        // The inspected bot must observe the new position even when paused.
+        self.shadow = None;
         let tick = tick.min(r.data.end_tick);
         let cur = r.sim.world.tick;
         if tick < cur || tick - cur > KEYFRAME_EVERY {
@@ -393,6 +401,33 @@ impl App {
             }
         }
         self.acc = 0.0;
+    }
+
+    /// Bots-only live game: set it aside and play its recording as a replay
+    /// (seek, slow motion, brains). The replay ends exactly where the game stopped.
+    fn rewind_live(&mut self) -> Result<(), String> {
+        let Mode::Play(p) = &self.mode else { return Err("no live game".into()) };
+        if p.m.info.iter().any(|i| i.human) {
+            return Err("only a game of bots can be rewound".into());
+        }
+        let bytes = p.m.replay_bytes();
+        let Mode::Play(p) = std::mem::replace(&mut self.mode, Mode::Idle) else { unreachable!() };
+        if let Err(e) = self.load_replay(&bytes) {
+            self.mode = Mode::Play(p);
+            return Err(e);
+        }
+        self.live = Some(p);
+        Ok(())
+    }
+
+    /// Back from a rewind: the live game continues from where it was set aside.
+    fn resume_live(&mut self) -> Result<(), String> {
+        let p = self.live.take().ok_or("nothing to resume")?;
+        self.mode = Mode::Play(p);
+        self.error = None;
+        self.shadow = None;
+        self.acc = 0.0;
+        Ok(())
     }
 
     fn extend_live(&mut self) -> Result<(), String> {
@@ -470,16 +505,19 @@ impl App {
                 }
                 self.acc += dt.min(250.0) * self.speed;
                 while self.acc >= tick_ms && n < 2000 && !r.sim.done(&r.data) {
+                    // Match::step staggers decisions by player before moving.
+                    if let Some((f, agent)) = &mut self.shadow {
+                        let w = &r.sim.world;
+                        let player = &w.players[*f as usize];
+                        let due = w.tick == player.spawn_tick || (w.tick + *f) % r.data.think_interval.max(1) == 0;
+                        if Some(*f) == self.follow && player.alive && due {
+                            agent.think(&w.observe(*f as usize));
+                        }
+                    }
                     if let Err(e) = r.sim.step(&r.data) {
                         self.error = Some(e);
                         self.paused = true;
                         break;
-                    }
-                    if let Some((f, agent)) = &mut self.shadow {
-                        let w = &r.sim.world;
-                        if Some(*f) == self.follow && w.players[*f as usize].alive && w.tick % r.data.think_interval.max(1) == 0 {
-                            agent.think(&w.observe(*f as usize));
-                        }
                     }
                     self.acc -= tick_ms;
                     n += 1;
@@ -675,7 +713,7 @@ impl App {
             Mode::Idle => None,
         };
         let left = (0..w.players.len()).filter(|&i| !w.out_of_lives(i)).count();
-        let live_ext = matches!(&self.mode, Mode::Replay(r) if r.an.is_some() && !r.data.players.iter().any(|p| p.human));
+        let live_ext = self.live.is_none() && matches!(&self.mode, Mode::Replay(r) if r.an.is_some() && !r.data.players.iter().any(|p| p.human));
         let _ = write!(
             s,
             ",\"alive\":{},\"players\":{},\"lives\":{},\"left\":{left},\"can_extend\":{live_ext}",
@@ -1030,6 +1068,25 @@ pub extern "C" fn overview(vw: f32, vh: f32) {
     });
 }
 
+/// Watching bots: pause the live game and replay what happened so far
+/// (preprocess it like any replay). Returns 1, or -(error length).
+#[unsafe(no_mangle)]
+pub extern "C" fn rewind_live() -> i32 {
+    with(|a| match a.rewind_live() {
+        Ok(()) => 1,
+        Err(e) => -(a.put(e) as i32),
+    })
+}
+
+/// Leave a rewind: the live game carries on. Returns 1, or -(error length).
+#[unsafe(no_mangle)]
+pub extern "C" fn resume_live() -> i32 {
+    with(|a| match a.resume_live() {
+        Ok(()) => 1,
+        Err(e) => -(a.put(e) as i32),
+    })
+}
+
 /// Bot replay at its end: keep the match going live, with 10 lives per bot
 /// from now on, until one player is left. Returns 1, or -(error length).
 #[unsafe(no_mangle)]
@@ -1048,7 +1105,10 @@ pub extern "C" fn respawn() {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn stop() {
-    with(|a| a.mode = Mode::Idle);
+    with(|a| {
+        a.mode = Mode::Idle;
+        a.live = None;
+    });
 }
 
 /// JSON describing the followed bot's last decision, or 0 if none.
@@ -1342,4 +1402,44 @@ pub extern "C" fn probe_run() -> i32 {
             Err(e) => -(a.put(e) as i32),
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rewind_preserves_live_match_and_bot_state() {
+        let mut watch = App::new();
+        let mut control = App::new();
+        for app in [&mut watch, &mut control] {
+            app.start_play(42, "hunter:4,random:3", 3, false).unwrap();
+            for _ in 0..60 {
+                app.advance(200.0);
+            }
+        }
+        let end = control.world().unwrap().tick;
+        let checksum = control.world().unwrap().checksum();
+        watch.rewind_live().unwrap();
+        while watch.preprocess(100) < 1.0 {}
+        assert!(watch.error.is_none());
+        watch.follow = Some(0);
+        watch.seek(end - 50);
+        assert!(watch.brain().is_some());
+        watch.seek(end - 100);
+        assert!(watch.shadow.is_none());
+        watch.seek(end);
+        assert_eq!(watch.world().unwrap().checksum(), checksum);
+        watch.seek(0);
+        watch.resume_live().unwrap();
+        assert_eq!(watch.world().unwrap().tick, end);
+        assert_eq!(watch.world().unwrap().checksum(), checksum);
+        for _ in 0..20 {
+            watch.advance(200.0);
+            control.advance(200.0);
+        }
+        let (Mode::Play(a), Mode::Play(b)) = (&watch.mode, &control.mode) else { panic!() };
+        assert_eq!(a.m.replay_bytes(), b.m.replay_bytes());
+        assert!(watch.resume_live().is_err());
+    }
 }
