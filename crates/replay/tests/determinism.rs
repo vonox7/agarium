@@ -60,20 +60,11 @@ fn old_net_genomes_upgrade_without_changing_behaviour() {
     // Genomes of the first radar design (332 weights) start over from the default.
     let old_radar = vec![0.1f32; 332];
     assert_eq!(bots::upgrade_genome("radar", old_radar), bots::radar::default_genome());
-    for kind in ["neural"] {
-        let new = bots::preset(kind).unwrap().genome;
-        let (ni, nh) = (bots::neural::NI, bots::neural::NH);
-        // Drop the last input column to fake a genome saved before it existed.
-        let mut old = Vec::new();
-        for h in 0..nh {
-            old.extend_from_slice(&new[h * ni..h * ni + ni - 1]);
-        }
-        old.extend_from_slice(&new[nh * ni..]);
-        let up = bots::upgrade_genome(kind, old);
-        assert_eq!(up.len(), new.len());
-        for h in 0..nh {
-            assert_eq!(up[h * ni + ni - 1], 0.0);
-        }
+    // Neural genomes of the older x/y design start over from the arrow-gain net.
+    assert_eq!(bots::upgrade_genome("neural", vec![0.1f32; 112]), bots::neural::default_genome());
+    let spec = bots::Spec::from_text("kind = neural\nlabel = mine\ngenes = 0.5 0.5 0.5\n");
+    if let Ok(spec) = spec {
+        assert!(bots::make_agent(&spec, 1).is_some());
     }
 }
 
@@ -114,34 +105,6 @@ fn bot_match_continues_live_and_still_replays() {
     let out = (0..live.world.players.len()).filter(|&i| live.world.out_of_lives(i)).count();
     assert!(out > 0, "with 2 lives someone should be out after a minute");
     assert!(live.world.players.iter().enumerate().all(|(i, p)| !live.world.out_of_lives(i) || !p.alive));
-}
-
-#[test]
-fn old_net_genomes_without_eject_output_upgrade_silently() {
-    for kind in ["neural"] {
-        let new = bots::preset(kind).unwrap().genome;
-        let (ni, nh, no) = (bots::neural::NI, bots::neural::NH, bots::neural::NO);
-        // Drop the last output (its weight row and its bias) = a genome from before "eject".
-        let w2 = nh * ni + nh;
-        let mut old = new[..w2 + (no - 1) * nh].to_vec();
-        old.extend_from_slice(&new[w2 + no * nh..w2 + no * nh + no - 1]);
-        let up = bots::upgrade_genome(kind, old.clone());
-        assert_eq!(up.len(), new.len());
-        assert!(up[w2 + (no - 1) * nh..w2 + no * nh].iter().all(|&v| v == 0.0), "{kind}: new output row is zero");
-        assert_eq!(up[up.len() - 1], 0.0, "{kind}: new output bias is zero");
-        assert_eq!(&up[..w2 + (no - 1) * nh], &old[..w2 + (no - 1) * nh]);
-        // And one that is missing both the last input and the eject output.
-        let mut older = Vec::new();
-        for h in 0..nh {
-            older.extend_from_slice(&old[h * ni..h * ni + ni - 1]);
-        }
-        older.extend_from_slice(&old[nh * ni..]);
-        let up2 = bots::upgrade_genome(kind, older);
-        assert_eq!(up2.len(), new.len());
-        for h in 0..nh {
-            assert_eq!(up2[h * ni + ni - 1], 0.0);
-        }
-    }
 }
 
 #[test]

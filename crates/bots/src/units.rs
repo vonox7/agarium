@@ -19,11 +19,20 @@ use crate::{neural, radar};
 use std::cell::RefCell;
 use std::rc::Rc;
 
+/// (inputs, hidden, outputs) of the nets laid out like neural: W1 (hidden x
+/// inputs), b1, W2 (outputs x hidden), b2.
+fn dense(kind: &str) -> Option<(usize, usize, usize)> {
+    match kind {
+        "neural" => Some((neural::NI, neural::NH, neural::NO)),
+        _ => None,
+    }
+}
+
 /// Hidden units of a kind (0: not a net).
 pub fn count(kind: &str) -> usize {
-    match kind {
-        "neural" => neural::NH,
-        "radar" => radar::NH,
+    match (kind, dense(kind)) {
+        (_, Some((_, nh, _))) => nh,
+        ("radar", _) => radar::NH,
         _ => 0,
     }
 }
@@ -31,16 +40,15 @@ pub fn count(kind: &str) -> usize {
 /// For each gene, the hidden unit it belongs to (None: always trained,
 /// such as output biases and the split head).
 pub fn of_genes(kind: &str) -> Vec<Option<usize>> {
+    if let Some((ni, nh, no)) = dense(kind) {
+        let mut v = Vec::with_capacity(nh * (ni + 1 + no) + no);
+        v.extend((0..nh * ni).map(|i| Some(i / ni)));
+        v.extend((0..nh).map(Some));
+        v.extend((0..no * nh).map(|i| Some(i % nh)));
+        v.extend((0..no).map(|_| None));
+        return v;
+    }
     match kind {
-        "neural" => {
-            use neural::{NH, NI, NO};
-            let mut v = Vec::with_capacity(neural::N_GENES);
-            v.extend((0..NH * NI).map(|i| Some(i / NI)));
-            v.extend((0..NH).map(Some));
-            v.extend((0..NO * NH).map(|i| Some(i % NH)));
-            v.extend((0..NO).map(|_| None));
-            v
-        }
         "radar" => {
             use radar::{B1, HEAD, N_GENES, NF, W2};
             (0..N_GENES)
@@ -82,9 +90,9 @@ pub fn initial(kind: &str, genome: &[f32]) -> Vec<bool> {
 /// zero outgoing weights: the bot plays exactly as before.
 pub fn grow(kind: &str, genome: &mut [f32], j: usize, mut normal: impl FnMut() -> f32) {
     // About 1/sqrt(inputs): the unit's input sum is then of order 1, inside tanh's useful range.
-    let (row, n) = match kind {
-        "neural" => (j * neural::NI, neural::NI),
-        "radar" => (j * radar::NF, radar::NF),
+    let (row, n) = match (kind, dense(kind)) {
+        (_, Some((ni, _, _))) => (j * ni, ni),
+        ("radar", _) => (j * radar::NF, radar::NF),
         _ => return,
     };
     let sd = 1.0 / (n as f32).sqrt();
@@ -97,11 +105,10 @@ pub fn grow(kind: &str, genome: &mut [f32], j: usize, mut normal: impl FnMut() -
 /// Unit `j` removed: its average output `mean` (measured in play) folded into
 /// what it feeds, then all its weights zeroed.
 pub fn prune(kind: &str, genome: &mut [f32], j: usize, mean: f32) {
-    if kind == "neural" {
-        use neural::{NH, NI, NO};
-        let (w2, b2) = (NH * NI + NH, NH * NI + NH + NO * NH);
-        for o in 0..NO {
-            genome[b2 + o] = (genome[b2 + o] + genome[w2 + o * NH + j] * mean).clamp(-4.0, 4.0);
+    if let Some((ni, nh, no)) = dense(kind) {
+        let (w2, b2) = (nh * ni + nh, nh * ni + nh + no * nh);
+        for o in 0..no {
+            genome[b2 + o] = (genome[b2 + o] + genome[w2 + o * nh + j] * mean).clamp(-4.0, 4.0);
         }
     }
     clear(kind, genome, j);
@@ -145,12 +152,9 @@ pub fn effects(kind: &str, genome: &[f32], st: &UnitStats) -> Vec<(f32, f32)> {
     (0..count(kind))
         .map(|j| {
             let mean = st.sum[j] / n;
-            let out: f64 = match kind {
-                "neural" => {
-                    let w2 = neural::NH * neural::NI + neural::NH;
-                    (0..neural::NO).map(|o| genome[w2 + o * neural::NH + j].abs() as f64).sum()
-                }
-                _ => genome[radar::W2 + j].abs() as f64,
+            let out: f64 = match dense(kind) {
+                Some((ni, nh, no)) => (0..no).map(|o| genome[nh * ni + nh + o * nh + j].abs() as f64).sum(),
+                None => genome[radar::W2 + j].abs() as f64,
             };
             let vary = if kind == "radar" { st.spread[j] / n } else { (st.sum2[j] / n - mean * mean).max(0.0).sqrt() };
             ((vary * out) as f32, mean as f32)
@@ -194,11 +198,11 @@ mod tests {
         let w2 = neural::NH * neural::NI + neural::NH;
         assert!((0..neural::NO).all(|o| g[w2 + o * neural::NH + 4] == 0.0), "grown unit feeds nothing yet");
         assert!(g[4 * neural::NI..5 * neural::NI].iter().any(|&w| w != 0.0));
-        // Pruning h2 (split unit): its average is folded into the split bias.
+        // Pruning h1 (split unit, weight 3 into split): its average is folded into the split bias.
         let b2 = w2 + neural::NO * neural::NH;
-        let split_bias = g[b2 + 2];
-        prune("neural", &mut g, 2, -0.5);
-        assert!((g[b2 + 2] - (split_bias - 1.5)).abs() < 1e-6);
-        assert!(g.iter().zip(&u).all(|(&v, &x)| x != Some(2) || v == 0.0));
+        let split_bias = g[b2 + 5];
+        prune("neural", &mut g, 0, -0.5);
+        assert!((g[b2 + 5] - (split_bias - 1.5)).abs() < 1e-6);
+        assert!(g.iter().zip(&u).all(|(&v, &x)| x != Some(0) || v == 0.0));
     }
 }

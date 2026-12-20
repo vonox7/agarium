@@ -68,7 +68,7 @@ Two separate ideas:
 | algorithm | built-in strategies | idea |
 |---|---|---|
 | `field` | `hunter` (chases prey, splits onto it), `farmer` (eats food, avoids fights), `coward` (flees, hides under viruses) | weighted steering field: food, prey, threat, virus, wall, hide, split-kill |
-| `neural` | default weights | tiny MLP 13 → 6 → 3 (move x/y, split) on the summed steering vectors (food, danger, all edible cells, viruses, walls) + size, prey strength and merge readiness; no hand-made split check (105 weights) |
+| `neural` | default weights | arrow-gain net: steers along the field bot's five arrows (food, danger, edible cells, viruses, walls), each times a gain from a tiny MLP 16 → 6 → 5 gains + split. Its inputs don't depend on direction (arrow lengths, how danger lines up with prey/food/walls, size, merge readiness, threat/prey in split reach and their size, raw danger, cells), so it behaves the same whichever way it faces; no hand-made split check (144 weights) |
 | `radar` | default weights | Egocentric radar (8 directions × {food, threat, prey, obstacle} + size, cells, merge ready); one shared net (15 → 6 → 1) scores each direction from what is ahead, beside and behind it, and the bot steers along the softmax blend; linear split unit, no hand-made split check (108 weights) |
 | `random` | default | baseline |
 
@@ -144,11 +144,16 @@ generations at 0.015 (+0.85 at 0.05). With `auto_sigma` (the lab's default), the
 every 5 generations while the average agreement is below 0.15 and shrinks 0.85x above 0.5, within 0.5x..8x the
 setting. It is stored per generation, so older generations replay exactly.
 
-**Neural does not improve** (measured natively, 80 generations, 48 fresh test games): 0.96-1.03x the hand-wired
-start, before and after the speed-ups, at sigma 0.015 or 0.05 and 1x or 3x the step size. Its score inside the
-training games does not rise either (hunter's does: 0.91 to 1.10x the opponents, 1.49x in the fresh test). So
-training does not chase something that fails in fresh games: nothing better is near the hand-wired weights. Its
-inputs are the field bot's summed steering vectors, so the net can do little a field bot can't.
+**Neural redesign** (measured natively, 80 generations, 48 fresh test games, gain over the run's start). The first
+neural read the arrows' x and y parts as separate inputs (13 -> 6 -> move x, move y, split): it learned "steer along
+x" and "steer along y" as separate skills, and never got better than its hand-wired start: 0.96-1.03x, before and
+after the speed-ups, at sigma 0.015 or 0.05 and 1x or 3x the step size; its score inside the training games stayed
+flat too (hunter's rose 0.91 to 1.10x the opponents, 1.49x in the fresh test). Six decision inputs (threat/prey
+reach and size, raw danger, cells) and steering by the outputs before tanh did not help either (1.025 +- 0.005,
+5 seeds). The arrow-gain design (same arrows, gains from direction-free inputs, so rotating the scene rotates the
+move exactly and nothing about directions is learned) gained 1.101 +- 0.019 over 5 seeds (1.07, 1.12, 1.07, 1.17,
+1.08), ahead of the old design on every seed (paired +0.07, p ~ 0.05); its hand-wired start was already 1.06 +- 0.05x
+the old one. Old neural genomes do not map onto it and start over from its hand-wired weights.
 
 **Cliffs**: neural's split unit used to sit just below its threshold; +0.08 on one bias (2–3 steps) switched on
 "split whenever prey is near" and cost 15% (0.85× in fresh games), which is what the first generations kept

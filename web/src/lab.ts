@@ -702,7 +702,7 @@ function drawGenes(): void {
 function drawNet(c: HTMLCanvasElement): void {
   const g = state!.history[selected]?.champ ?? state!.current;
   if (netKind !== state!.kind) { netKind = state!.kind; netPin = netHover = null; }
-  const h = state!.kind === 'radar' ? 520 : 470;
+  const h = state!.kind === 'radar' ? 520 : 540;
   const x = sizeCanvas(c, h);
   const gen = state!.history[selected] ? `after generation ${selected + 1}` : 'now';
   $('#labGenesHint').textContent = netMode === 'change'
@@ -726,7 +726,7 @@ function drawNet(c: HTMLCanvasElement): void {
 // generation plays apply before the next one.
 
 /** Weights per hidden unit (in, bias, out). */
-const unitGenes = (): number => (state?.kind === 'radar' ? 15 + 1 + 1 : 13 + 1 + 3);
+const unitGenes = (): number => (state?.kind === 'radar' ? 15 + 1 + 1 : 16 + 1 + 6);
 
 function renderUnits(): void {
   const el = $('#labUnits');

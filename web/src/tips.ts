@@ -26,7 +26,7 @@ const COLORS: Record<string, string> = {
 const ALGORITHM: Record<string, string> = {
   human: '{human}\nYou, steering with the mouse.',
   field: 'Adds up weighted pulls ({food}, {prey}, {danger}, {wall}…) and moves along the sum.\nStrategies = different weights: {hunter}, {farmer}, {coward}.',
-  neural: 'A tiny neural net: **13 inputs → 6 → 3 outputs**.\nReads summed directions, decides where to go and when to split.',
+  neural: 'A tiny neural net that decides **how much each pull counts**: {food}, {danger}, {prey}, {virus}, {wall}.\nIt reads only facts that don’t depend on direction (how strong each pull is, how they line up, whether a threat or prey is in split reach), so it behaves the same whichever way it faces: **16 inputs → 6 → 5 gains + split**.',
   radar: 'A neural net that sees the screen as **8 directions × 4 senses**: {food}, {threat}, {prey}, {obstacle}.\nOne small net scores **each direction** from what is ahead, beside and behind it; the bot goes the way of the best scores.',
   random: 'Baseline: moves and splits **at random**.\nThe floor every strategy should beat.',
 };

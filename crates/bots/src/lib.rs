@@ -151,47 +151,21 @@ pub fn builtin(name: &str) -> Option<Spec> {
 /// fires). Outputs since removed (the last one, "eject") are dropped. Field
 /// and random genome lists drop their removed last gene.
 pub fn upgrade_genome(kind: &str, g: Vec<f32>) -> Vec<f32> {
-    let (ni, nh, no) = match kind {
-        "neural" => (neural::NI, neural::NH, neural::NO),
-        "radar" => return upgrade_radar(g),
+    match kind {
+        // Older neural nets (x/y inputs, 105..141 genes) do not map onto the
+        // arrow-gain design: they start over from its hand-wired genome.
+        "neural" if g.len() != neural::N_GENES => neural::default_genome(),
+        "radar" => upgrade_radar(g),
         // Field: "memory" (4) and "forget_secs" (12) were removed, and before
         // that the last gene ("virus_shot", 13).
-        "field" if g.len() == 13 || g.len() == 14 => {
-            return g.iter().enumerate().filter(|&(i, _)| i != 4 && i < 12).map(|(_, v)| *v).collect();
-        }
+        "field" if g.len() == 13 || g.len() == 14 => g.iter().enumerate().filter(|&(i, _)| i != 4 && i < 12).map(|(_, v)| *v).collect(),
         // Their last gene was removed (eject_prob).
         "random" => {
             let n = genes(kind).map_or(g.len(), |v| v.len());
-            return if g.len() == n + 1 { g[..n].to_vec() } else { g };
+            if g.len() == n + 1 { g[..n].to_vec() } else { g }
         }
-        _ => return g,
-    };
-    let full = nh * ni + nh + no * nh + no;
-    if g.len() == full {
-        return g;
+        _ => g,
     }
-    // Which (inputs, outputs) shape was this saved with? len = nh * (inputs +
-    // 1 + outputs) + outputs, so len % nh tells the output count (1..=nh).
-    let shape = (1..=nh).find_map(|old_no| {
-        let rest = nh + old_no * nh + old_no;
-        (g.len() >= rest && (g.len() - rest).is_multiple_of(nh) && (g.len() - rest) / nh <= ni).then(|| ((g.len() - rest) / nh, old_no))
-    });
-    let Some((old_ni, old_no)) = shape else { return g };
-    let keep = old_no.min(no);
-    let mut out = Vec::with_capacity(full);
-    for h in 0..nh {
-        out.extend_from_slice(&g[h * old_ni..(h + 1) * old_ni]);
-        out.resize(out.len() + (ni - old_ni), 0.0);
-    }
-    let b1 = nh * old_ni;
-    out.extend_from_slice(&g[b1..b1 + nh]);
-    let w2 = b1 + nh;
-    out.extend_from_slice(&g[w2..w2 + keep * nh]);
-    out.resize(out.len() + (no - keep) * nh, 0.0);
-    let b2 = w2 + old_no * nh;
-    out.extend_from_slice(&g[b2..b2 + keep]);
-    out.resize(full, 0.0);
-    out
 }
 
 /// Genes of bots that are gone: genome files that still name them load fine.
@@ -376,18 +350,14 @@ mod upgrade_tests {
         assert_eq!(upgrade_genome("radar", old.clone()), old[..radar::N_GENES].to_vec());
     }
 
-    /// A neural genome with the eject output keeps every other weight.
+    /// Neural genomes of the older x/y design start over from the hand-wired net.
     #[test]
-    fn old_neural_genome_drops_eject() {
-        use neural::{NH, NI, NO};
-        let old: Vec<f32> = (0..NH * NI + NH + (NO + 1) * NH + NO + 1).map(|i| i as f32).collect();
-        assert_eq!(old.len(), 112);
-        let up = upgrade_genome("neural", old.clone());
-        let w2 = NH * NI + NH;
-        let b2 = w2 + (NO + 1) * NH;
-        assert_eq!(up.len(), neural::N_GENES);
-        assert_eq!(&up[..w2 + NO * NH], &old[..w2 + NO * NH]);
-        assert_eq!(&up[w2 + NO * NH..], &old[b2..b2 + NO]);
+    fn old_neural_genomes_start_over() {
+        for n in [105, 112, 141] {
+            assert_eq!(upgrade_genome("neural", vec![0.5; n]), neural::default_genome());
+        }
+        let g: Vec<f32> = (0..neural::N_GENES).map(|i| i as f32).collect();
+        assert_eq!(upgrade_genome("neural", g.clone()), g);
     }
 
     /// Genome files naming a removed gene still load.

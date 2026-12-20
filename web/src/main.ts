@@ -634,7 +634,7 @@ function easeBrain(dt: number): void {
     mix(s.dir, t.dir);
     s.split = t.split; s.threatened = t.threatened; s.walls = t.walls;
   } else if (s.type === 'net' && t.type === 'net') {
-    mix(s.x, t.x); mix(s.h, t.h); mix(s.y, t.y);
+    mix(s.x, t.x); mix(s.h, t.h); mix(s.y, t.y); mix(s.arrows, t.arrows); mix(s.dir, t.dir);
   } else if (s.type === 'radar' && t.type === 'radar') {
     mix(s.x, t.x); mix(s.h, t.h); mix(s.y, t.y); mix(s.dir, t.dir); mix(s.p, t.p); mix(s.score, t.score);
   }

@@ -19,7 +19,7 @@ export interface NetView {
   mode: NetMode;
   /** Hidden units in use (1 = on); others are drawn as unused. Default: units with weights in and out. */
   active?: number[];
-  /** Signal mode: the sensed inputs (neural: 13; radar: 8 x 4 channel-major + 3 globals). */
+  /** Signal mode: the sensed inputs (neural: 16; radar: 8 x 4 channel-major + 3 globals). */
   x?: number[];
 }
 
@@ -41,9 +41,35 @@ const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 const CH = ['food', 'threat', 'prey', 'obstacle'];
 const PL = ['ahead', 'beside', 'behind'];
 const RADAR_F = CH.flatMap((c) => PL.map((p) => `${c} ${p}`)).concat(['size', 'cells', 'merge ready']);
-const NEURAL_IN = ['food x', 'food y', 'danger x', 'danger y', 'prey x', 'prey y', 'virus x', 'virus y', 'wall x', 'wall y', 'size', 'prey near', 'merge ready'];
-const NEURAL_GRP = ['food', 'food', 'danger', 'danger', 'prey', 'prey', 'virus', 'virus', 'wall', 'wall', 'other', 'other', 'other'];
-const OUTS = ['move x', 'move y', 'split'];
+// Neural: 16 facts that do not depend on which way the scene is turned -> 6 hidden ->
+// 5 arrow gains (linear) + split. The bot steers along the sum of the arrows times their gains.
+export const ARROWS = ['food', 'danger', 'prey', 'virus', 'wall'];
+const NEURAL_IN = ['food strength', 'danger strength', 'prey strength', 'virus strength', 'wall strength',
+  'danger·prey', 'danger·food', 'danger·wall', 'size', 'merge ready',
+  'threat reach', 'threat size', 'danger raw', 'prey reach', 'prey size', 'cells'];
+const NEURAL_GRP = ['food', 'danger', 'prey', 'virus', 'wall', 'danger', 'danger', 'danger', 'other', 'other',
+  'danger', 'danger', 'danger', 'prey', 'prey', 'other'];
+const NEURAL_BLOCK = ['strength', 'strength', 'strength', 'strength', 'strength', 'align', 'align', 'align', 'self', 'self',
+  'threat', 'threat', 'threat', 'prey', 'prey', 'cells'];
+const NEURAL_NOTE: Record<string, string> = {
+  'food strength': 'How strong the pull to food is (the food arrow’s length).',
+  'danger strength': 'How strong the push away from threats is.',
+  'prey strength': 'How strong the pull to edible cells is.',
+  'virus strength': 'How strong the push away from viruses is.',
+  'wall strength': 'How strong the push away from map edges is.',
+  'danger·prey': 'Do danger and prey arrows point the same way? +1 = same way (prey lies away from the threat), −1 = opposite.',
+  'danger·food': 'Do danger and food arrows point the same way?',
+  'danger·wall': 'Do danger and wall arrows point the same way? +1 = fleeing runs into the wall.',
+  'threat reach': 'How close the nearest threat is to reaching one of my cells (its split jump, or its size): 1 = within reach.',
+  'threat size': 'That threat’s mass compared with my biggest cell: 0 = same, 1 = 8× and more.',
+  'danger raw': 'All dangers summed, before being squashed into an arrow.',
+  'prey reach': 'How close the best prey is to my split jump: 1 = a split would reach it.',
+  'prey size': 'That prey as a share of what a split half can eat.',
+  cells: 'My cell count, as a share of the most allowed.',
+};
+/** Neural genome layout (crates/bots/src/neural.rs): W1 (6 x NI), b1, W2 (NO x 6), b2. */
+const NI = NEURAL_IN.length, NO = 6, NB1 = 6 * NI, NW2 = NB1 + 6, NB2 = NW2 + NO * 6;
+const OUTS = [...ARROWS.map((a) => `${a} gain`), 'split'];
 export const DIR_ARROWS = ['→', '↘', '↓', '↙', '←', '↖', '↑', '↗'];
 
 interface Node { id: number; col: 0 | 1 | 2; label: string; group: string; block?: string; bias?: number; j?: number; note?: string }
@@ -66,11 +92,11 @@ function buildModel(kind: NetKind): Model {
     hin.forEach((a, i) => edges.push({ a, b: sp, gene: 102 + i }));
     return { nodes, edges, ins: [...f, mp, mt], hidden: h, outs: [sc, sp] };
   }
-  const x = NEURAL_IN.map((n, i) => add({ col: 0, label: n, group: NEURAL_GRP[i], block: NEURAL_GRP[i] }));
-  const h = [0, 1, 2, 3, 4, 5].map((j) => add({ col: 1, label: `h${j + 1}`, group: 'hidden', bias: 78 + j, j }));
-  const y = OUTS.map((n, o) => add({ col: 2, label: n, group: 'out', bias: 102 + o, note: o < 2 ? 'Together with the other move output: the direction it steers.' : 'Above 0 = splits, toward where it goes.' }));
-  for (let j = 0; j < 6; j++) for (let i = 0; i < 13; i++) edges.push({ a: x[i], b: h[j], gene: j * 13 + i });
-  for (let o = 0; o < 3; o++) for (let j = 0; j < 6; j++) edges.push({ a: h[j], b: y[o], gene: 84 + o * 6 + j });
+  const x = NEURAL_IN.map((n, i) => add({ col: 0, label: n, group: NEURAL_GRP[i], block: NEURAL_BLOCK[i], note: NEURAL_NOTE[n] }));
+  const h = [0, 1, 2, 3, 4, 5].map((j) => add({ col: 1, label: `h${j + 1}`, group: 'hidden', bias: NB1 + j, j }));
+  const y = OUTS.map((n, o) => add({ col: 2, label: n, group: 'out', bias: NB2 + o, note: o < 5 ? `How much the ${ARROWS[o]} arrow counts right now (its ring: the base gain). The bot steers along the sum of the arrows times their gains.` : 'Above 0 = splits, toward where it goes.' }));
+  for (let j = 0; j < 6; j++) for (let i = 0; i < NI; i++) edges.push({ a: x[i], b: h[j], gene: j * NI + i });
+  for (let o = 0; o < NO; o++) for (let j = 0; j < 6; j++) edges.push({ a: h[j], b: y[o], gene: NW2 + o * 6 + j });
   return { nodes, edges, ins: x, hidden: h, outs: y };
 }
 const MODELS: Record<NetKind, Model> = { radar: buildModel('radar'), neural: buildModel('neural') };
@@ -110,14 +136,15 @@ function radarRun(g: number[], x: number[]): RadarRun {
   return { F, H, score, p, a, y: [headY(g, 0, a)], best: p.indexOf(Math.max(...p)) };
 }
 const neuralHidden = (g: number[], x: number[] | null) => [0, 1, 2, 3, 4, 5].map((j) => {
-  let a = g[78 + j];
-  if (x) for (let i = 0; i < 13; i++) a += g[j * 13 + i] * x[i];
+  let a = g[NB1 + j];
+  if (x) for (let i = 0; i < NI; i++) a += g[j * NI + i] * x[i];
   return Math.tanh(a);
 });
-const neuralOut = (g: number[], h: number[]) => [0, 1, 2].map((o) => {
-  let a = g[102 + o];
-  for (let j = 0; j < 6; j++) a += g[84 + o * 6 + j] * h[j];
-  return Math.tanh(a);
+/** Gains are linear; split is tanh. */
+const neuralOut = (g: number[], h: number[]) => [0, 1, 2, 3, 4, 5].map((o) => {
+  let a = g[NB2 + o];
+  for (let j = 0; j < 6; j++) a += g[NW2 + o * 6 + j] * h[j];
+  return o < 5 ? a : Math.tanh(a);
 });
 
 /** Slope of every output with respect to every input it reads, at the given
@@ -132,7 +159,7 @@ function slopes(kind: NetKind, g: number[], x: number[] | null, dir: number): nu
     return [sc, [0, 1, 2, 3, 4].map((i) => (1 - y * y) * g[102 + i])];
   }
   const h = neuralHidden(g, x), y = neuralOut(g, h);
-  return [0, 1, 2].map((o) => NEURAL_IN.map((_, i) => (1 - y[o] * y[o]) * h.reduce((s, hj, j) => s + g[84 + o * 6 + j] * (1 - hj * hj) * g[j * 13 + i], 0)));
+  return [0, 1, 2, 3, 4, 5].map((o) => NEURAL_IN.map((_, i) => (o < 5 ? 1 : 1 - y[o] * y[o]) * h.reduce((s, hj, j) => s + g[NW2 + o * 6 + j] * (1 - hj * hj) * g[j * NI + i], 0)));
 }
 
 // ---- evaluation -----------------------------------------------------------------
@@ -213,7 +240,8 @@ export function drawNetGraph(x: CanvasRenderingContext2D, w: number, h: number, 
     pos[M.outs[2]] = { x: xr, y: pos[c0[16].id].y };
   } else {
     const span = h - top - bot - (compact ? 30 : 60);
-    M.outs.forEach((id, o) => pos[id] = { x: xr, y: top + (compact ? 15 : 30) + (span * (o + (o >= 2 ? 0.6 : 0) + 0.5)) / 4.6 });
+    // The five gains together, split a little apart.
+    M.outs.forEach((id, o) => pos[id] = { x: xr, y: top + (compact ? 6 : 20) + (span * (o + (o >= 5 ? 0.7 : 0) + 0.5)) / 6.7 });
   }
 
   const touches = (e: Edge, id: number) => e.a === id || e.b === id;

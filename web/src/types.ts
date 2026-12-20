@@ -246,6 +246,11 @@ export interface BrainNet {
   type: 'net';
   inputs: string[];
   outputs: string[];
+  /** The five arrows (food, danger, prey, virus, wall) as x, y pairs; their gains are y[0..5]. */
+  arrowNames: string[];
+  arrows: number[];
+  /** The direction they add up to (unit). */
+  dir: [number, number];
   x: number[];
   h: number[];
   y: number[];

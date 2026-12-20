@@ -1,4 +1,4 @@
-import type { Brain, BrainField, BrainRadar } from './types';
+import type { Brain, BrainField, BrainNet, BrainRadar } from './types';
 import { drawNetGraph, netInfoHtml, netNodeAt, type NetLayout } from './netgraph';
 import { addTip, explain, showTip, tipAt, type TipBox } from './tips';
 
@@ -8,7 +8,9 @@ export const worldTips: TipBox[] = [];
 
 // Live view of the followed bot's decision making.
 //  - field bots: each steering term as a weighted arrow, plus the resulting direction
-//  - neural and radar bots: the whole net as a graph (netgraph.ts), lit by the signal flowing now
+//  - neural and radar bots: the whole net as a graph (netgraph.ts), lit by the signal flowing now;
+//    neural also gets a compass on the left: its five arrows, each scaled by the gain the net
+//    gives it right now, and the direction they add up to
 
 type RGB = [number, number, number];
 const TERM_COLORS: Record<string, string> = { food: '#96c8ff', prey: '#ffd24f', danger: '#ff5e7a', memory: '#ff9fb0', virus: '#55e37a', wall: '#8f7bff', hide: '#4fd1ff' };
@@ -21,6 +23,8 @@ let ctx: CanvasRenderingContext2D;
 let last = '';
 /** Net graph in the panel: layout of the last frame, hovered / pinned node, the info box above the panel. */
 let liveLayout: NetLayout | null = null;
+/** The graph's left edge in the panel (neural: right of its compass). */
+let liveX = 0;
 let liveHover: number | null = null;
 let livePin: number | null = null;
 let info: HTMLDivElement;
@@ -37,7 +41,7 @@ export function drawBrain(panel: HTMLElement, getData: () => Brain | null): void
     cv.addEventListener('mousemove', (e) => {
       const r = cv.getBoundingClientRect();
       if (liveLayout) {
-        liveHover = netNodeAt(liveLayout, e.clientX - r.left, e.clientY - r.top);
+        liveHover = netNodeAt(liveLayout, e.clientX - r.left - liveX, e.clientY - r.top);
         showTip(undefined, 0, 0);
         cv.style.cursor = 'pointer';
         return;
@@ -50,7 +54,7 @@ export function drawBrain(panel: HTMLElement, getData: () => Brain | null): void
     cv.addEventListener('click', (e) => {
       if (!liveLayout) return;
       const r = cv.getBoundingClientRect();
-      const id = netNodeAt(liveLayout, e.clientX - r.left, e.clientY - r.top);
+      const id = netNodeAt(liveLayout, e.clientX - r.left - liveX, e.clientY - r.top);
       livePin = id === livePin ? null : id;
     });
     info = document.createElement('div');
@@ -72,11 +76,15 @@ export function drawBrain(panel: HTMLElement, getData: () => Brain | null): void
       const name = d.type === 'radar' ? 'Radar net' : 'Neural net';
       const how = d.type === 'radar'
         ? '\n\n**Left:** what the direction it picked looks like\n**Middle:** the 6 shared neurons; the ring around each = its activation in all 8 directions\n**Right:** direction shares, split'
-        : '\n\n**Left:** what it senses\n**Middle:** 6 hidden neurons\n**Right:** outputs';
+        : '\n\n**Compass:** each arrow ({food}, {danger}, {prey}, {virus}, {wall}) scaled by how much it counts right now; white = where it goes\n**Left:** what it senses (none of it depends on direction)\n**Middle:** 6 hidden neurons\n**Right:** the gain of each arrow, and split';
       title.innerHTML = `<span class="tt" data-tip="${esc(explain(d.type === 'radar' ? 'radar' : 'neural')! + how + '\n\nLines: {+} cyan · {-} orange, thickness = signal flowing now (weight × input)\nHover a node to see what goes in and out; click to pin it.')}">${name}</span>`;
     }
     const focus = livePin ?? liveHover;
-    liveLayout = drawNetGraph(ctx, w, h, { kind: d.type === 'radar' ? 'radar' : 'neural', g: d.g, x: d.x, mode: 'signal' }, focus, true);
+    liveX = d.type === 'net' ? drawCompass(d, h) : 0;
+    ctx.save();
+    ctx.translate(liveX, 0);
+    liveLayout = drawNetGraph(ctx, w - liveX, h, { kind: d.type === 'radar' ? 'radar' : 'neural', g: d.g, x: d.x, mode: 'signal' }, focus, true);
+    ctx.restore();
     const html = focus == null ? '' : netInfoHtml(liveLayout, focus);
     if (html !== liveInfoHtml) { liveInfoHtml = html; info.innerHTML = html; info.classList.toggle('hidden', !html); }
   } else {
@@ -88,6 +96,30 @@ export function drawBrain(panel: HTMLElement, getData: () => Brain | null): void
   last = d.type;
 }
 
+
+/** Neural: each arrow times its current gain, and the direction they add up to. Returns its width. */
+function drawCompass(d: BrainNet, h: number): number {
+  const R = Math.max(24, Math.min(54, h / 2 - 16)), cx = R + 8, cy = h / 2;
+  ctx.strokeStyle = 'rgba(120,150,220,0.25)';
+  ctx.lineWidth = 1;
+  for (const r of [R, R / 2]) { ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke(); }
+  const terms = d.arrowNames.map((n, k) => ({ n, x: d.arrows[2 * k] * d.y[k], y: d.arrows[2 * k + 1] * d.y[k] }));
+  const maxM = Math.max(0.3, ...terms.map((t) => Math.hypot(t.x, t.y)));
+  const arrow = (dx: number, dy: number, color: string, width: number) => {
+    const ex = cx + dx, ey = cy + dy, a = Math.atan2(dy, dx);
+    ctx.strokeStyle = ctx.fillStyle = color; ctx.lineWidth = width;
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(ex, ey); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(ex, ey);
+    ctx.lineTo(ex - 6 * Math.cos(a - 0.45), ey - 6 * Math.sin(a - 0.45));
+    ctx.lineTo(ex - 6 * Math.cos(a + 0.45), ey - 6 * Math.sin(a + 0.45));
+    ctx.fill();
+  };
+  for (const t of terms) if (Math.hypot(t.x, t.y) > 1e-3) arrow((t.x / maxM) * R, (t.y / maxM) * R, TERM_COLORS[t.n] || '#fff', 2.5);
+  arrow(d.dir[0] * R * 1.1, d.dir[1] * R * 1.1, '#ffffff', 1.5);
+  ctx.font = '10px ui-sans-serif, system-ui, sans-serif'; ctx.fillStyle = '#56608a'; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+  ctx.fillText('ARROWS × GAINS', cx, cy + R + 13);
+  return 2 * R + 16;
+}
 
 function drawField(d: BrainField, w: number, h: number): void {
   const cx = 95, cy = h / 2, R = Math.min(80, h / 2 - 14);
