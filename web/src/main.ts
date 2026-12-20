@@ -69,7 +69,7 @@ async function boot(): Promise<void> {
   showMenu();
   // A shared strategy link (on load, or pasted into an open tab): offer to add it.
   const shared = () => {
-    // `#compare=radar,radar-dodge`: open the Compare tab with exactly those picked.
+    // `#compare=radar,radar-base`: open the Compare tab with exactly those picked.
     if (location.hash.startsWith('#compare=')) {
       comparePick(decodeURIComponent(location.hash.slice(9)).split(',').map((s) => s.trim()).filter(Boolean));
       $('#menu').classList.add('hidden');

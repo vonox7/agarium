@@ -49,7 +49,7 @@ pub fn valid_name(name: &str) -> bool {
 pub const KINDS: &[&str] = &["field", "tracker", "neural", "radar", "random"];
 /// Built-in strategies usable by name in rosters (see also [`presets`]).
 /// `tracker` is not in the default mix (yet): add it to a roster to compare.
-pub const PRESETS: &[&str] = &["hunter", "farmer", "coward", "tracker", "neural", "radar", "radar-dodge", "random"];
+pub const PRESETS: &[&str] = &["hunter", "farmer", "coward", "tracker", "neural", "radar", "random"];
 /// Suffix of a tuned built-in's hand-made original: `radar-base`.
 pub const BASE_SUFFIX: &str = "-base";
 
@@ -123,12 +123,6 @@ pub fn preset(name: &str) -> Option<Spec> {
         && is_tuned(orig)
         && let Some(mut s) = builtin(orig)
     {
-        s.label = name.to_string();
-        return Some(s);
-    }
-    if name == "radar-dodge" {
-        let mut s = preset("radar")?;
-        radar::dodge_viruses(&mut s.genome);
         s.label = name.to_string();
         return Some(s);
     }

@@ -386,23 +386,3 @@ impl Agent for RadarBot {
         Some(j)
     }
 }
-
-/// Hand edit of a radar genome (the `radar-dodge` built-in): steer clear of
-/// viruses that would pop me instead of going for them. Only the weights of
-/// the obstacle features (a virus that can pop me, or a map edge) change, so
-/// away from viruses and edges it plays exactly like the genome it came from.
-pub fn dodge_viruses(g: &mut [f32]) {
-    dodge_with(g, [-4.0, -1.0, 1.0]);
-}
-
-/// Replace every hidden unit's obstacle weights: hidden 1 gets `w` (ahead,
-/// beside, behind) times the sign of its output weight, the others 0.
-pub fn dodge_with(g: &mut [f32], w: [f32; 3]) {
-    let o = 3 * PLACES.len(); // obstacle features start after food, threat, prey
-    let lead = (0..NH).max_by(|&a, &b| g[W2 + a].abs().total_cmp(&g[W2 + b].abs())).unwrap_or(0);
-    for j in 0..NH {
-        for (p, wp) in w.iter().enumerate() {
-            g[j * NF + o + p] = if j == lead { wp * g[W2 + j].signum() } else { 0.0 };
-        }
-    }
-}

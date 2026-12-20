@@ -13,7 +13,7 @@
 const COLORS: Record<string, string> = {
   food: '#96c8ff', prey: '#ffd24f', danger: '#ff5e7a', threat: '#ff5e7a',
   virus: '#55e37a', obstacle: '#55e37a', wall: '#8f7bff', hide: '#4fd1ff', decision: '#ffffff',
-  hunter: '#f0525c', farmer: '#f08a34', coward: '#3e9cf0', tracker: '#c9925a', neural: '#a66cf5', radar: '#e8559e', 'radar-base': '#8b335f', 'radar-dodge': '#5fe0c0', sidestep: '#ffa94d',
+  hunter: '#f0525c', farmer: '#f08a34', coward: '#3e9cf0', tracker: '#c9925a', neural: '#a66cf5', radar: '#e8559e', 'radar-base': '#8b335f', sidestep: '#ffa94d',
   field: '#2fbfae', random: '#8e97ab', human: '#ffc83d', safe: '#9fb0d8', threatened: '#ff6b81',
 };
 
@@ -57,7 +57,6 @@ export function strategyTip(strategy: string, kind?: string): string {
   if (algo === 'human') return ALGORITHM.human;
   const algoLine = `**Algorithm:** {${algo}}\n${ALGORITHM[algo] ?? ''}`;
   if (strategy === algo) return `**Strategy:** built-in weights\n${algoLine}`;
-  if (strategy === 'radar-dodge') return `**Strategy:** {radar-dodge}\nThe tuned {radar}, with its {obstacle} weights edited by hand: it steers **clear of viruses** that would pop it, instead of popping them.\nAway from viruses and map edges it plays exactly like {radar}.\n\n${algoLine}`;
   const base = strategy.endsWith('-base') ? strategy.slice(0, -5) : '';
   const own = FIELD_STRATEGY[strategy] ?? (base ? `The hand-made original of {${base}}, before training.\n{${base}} now runs a genome tuned in the Training lab; this one keeps playing for comparison.` : 'Custom weights (gene overrides or evolved).');
   return `**Strategy:** {${strategy}}\n${own}\n\n${algoLine}`;
