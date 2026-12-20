@@ -228,9 +228,18 @@ async function analyze(): Promise<void> {
   $('#loading').classList.add('hidden');
   hud = json<Hud>(W.hud());
   if (hud.error) return showMenu(hud.error);
-  // Your own game: follow you. A bot match: follow whoever leads.
+  // Your own game: follow you. A bot match: follow its winner (the leader at
+  // the end) from the start, and play at once.
   const human = players.findIndex((p) => p.human);
-  if (human >= 0) followPlayer(human); else setCam('leader');
+  if (human >= 0) followPlayer(human);
+  else {
+    W.seek(hud.end);
+    const winner = json<Hud>(W.hud()).lb?.[0]?.[0];
+    W.seek(0);
+    hud = json<Hud>(W.hud());
+    if (winner != null) followPlayer(winner); else setCam('leader');
+  }
+  setPaused(false);
 }
 
 function showMenu(err = ''): void {
@@ -260,7 +269,7 @@ function anyModalOpen(): boolean {
  *  background match (it would only take CPU from the training). */
 function applyPause(): void {
   const labOpen = !$('#lab').classList.contains('hidden');
-  W.set_paused(paused || (mode === 'play' && anyModalOpen()) || labOpen || (mode !== 'play' && trainingRunning()) ? 1 : 0);
+  W.set_paused(paused || (mode === 'play' && anyModalOpen()) || labOpen || ((mode === 'idle' || mode === 'demo') && trainingRunning()) ? 1 : 0);
   $('#btnPlay').textContent = paused ? '▶' : '⏸';
   $('#btnPause').textContent = paused ? '▶' : '⏸';
   $('#paused').classList.toggle('hidden', !(paused && mode === 'play'));
