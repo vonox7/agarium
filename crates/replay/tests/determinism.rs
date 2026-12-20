@@ -275,12 +275,11 @@ fn training_only_changes_active_hidden_units() {
 }
 
 /// Every generation records whether its two game halves agree on the
-/// direction; with `auto_sigma` the trial size follows that, and old
-/// generations still replay with the size they used.
+/// direction; the trial size stays the setting.
 #[test]
-fn training_measures_agreement_and_adapts_trial_size() {
+fn training_measures_agreement() {
     use replay::train::{Settings, Trainer};
-    let settings = "from = hunter\npairs = 2\ngames = 2\ncopies = 1\nminutes = 0.2\nopponents = farmer:6,random:3\nseed = 2\nauto_sigma = 1\nsigma = 0.01";
+    let settings = "from = hunter\npairs = 2\ngames = 2\ncopies = 1\nminutes = 0.2\nopponents = farmer:6,random:3\nseed = 2\nsigma = 0.01";
     let mut t = Trainer::new(Settings::parse(settings).unwrap()).unwrap();
     let job0 = t.job(0, 0).unwrap().to_text();
     for g in 0..10 {
@@ -291,8 +290,7 @@ fn training_measures_agreement_and_adapts_trial_size() {
     }
     assert!(t.history.iter().all(|h| h.agree.is_finite() && (-1.0..=1.0).contains(&h.agree)));
     let sig: Vec<f32> = t.history.iter().map(|h| h.sigma).collect();
-    assert!(sig[..5].iter().all(|&s| s == 0.01), "{sig:?}");
-    assert!(sig.iter().all(|&s| (0.005..=0.08).contains(&s)));
+    assert!(sig.iter().all(|&s| s == 0.01), "{sig:?}");
     assert_eq!(t.job(0, 0).unwrap().to_text(), job0, "generation 0 replays with its own trial size");
     let saved = t.save();
     let c = Trainer::load(&saved).unwrap();

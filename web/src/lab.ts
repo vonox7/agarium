@@ -117,11 +117,10 @@ const prefs = {
   from: 'hunter',
   w: [1, 1, 1] as [number, number, number],
   workers: small() ? 2 : Math.max(1, Pool.cores() - 1),
-  autoSigma: false,
   random: false,
   ...JSON.parse(localStorage.getItem('lab') ?? '{}'),
 };
-const savePrefs = () => localStorage.setItem('lab', JSON.stringify({ from: prefs.from, w: prefs.w, workers: prefs.workers, autoSigma: prefs.autoSigma, random: prefs.random }));
+const savePrefs = () => localStorage.setItem('lab', JSON.stringify({ from: prefs.from, w: prefs.w, workers: prefs.workers, random: prefs.random }));
 
 function out(n: number): string {
   return dec.decode(new Uint8Array(H.W.memory.buffer, H.W.out_ptr(), n));
@@ -147,9 +146,6 @@ export function initLab(hooks: LabHooks): void {
   sliders.oninput = (e) => {
     const i = e.target as HTMLInputElement;
     if (i.dataset.w && !state) { prefs.w[+i.dataset.w] = +i.value; savePrefs(); syncForm(); }
-  };
-  $<HTMLInputElement>('#labAutoSigma').onchange = (e) => {
-    if (!state) { prefs.autoSigma = (e.target as HTMLInputElement).checked; savePrefs(); syncForm(); }
   };
   $<HTMLInputElement>('#labRandom').onchange = (e) => {
     if (!state) { prefs.random = (e.target as HTMLInputElement).checked; savePrefs(); syncForm(); }
@@ -281,7 +277,6 @@ function settingsText(): string {
     `w_alive = ${prefs.w[0]}`,
     `w_place = ${prefs.w[1]}`,
     `w_size = ${prefs.w[2]}`,
-    `auto_sigma = ${prefs.autoSigma ? 1 : 0}`,
     `random = ${prefs.random ? 1 : 0}`,
   ].join('\n');
 }
@@ -435,9 +430,6 @@ function syncForm(): void {
     i.disabled = locked;
     i.nextElementSibling!.textContent = `×${(+i.value).toFixed(1)}`;
   }
-  const auto = $<HTMLInputElement>('#labAutoSigma');
-  auto.checked = state ? state.autoSigma : prefs.autoSigma;
-  auto.disabled = locked;
   const rnd = $<HTMLInputElement>('#labRandom');
   rnd.checked = state ? state.random : prefs.random;
   rnd.disabled = locked;
@@ -462,7 +454,7 @@ function syncForm(): void {
   H.status(card);
 }
 
-const SIGNAL_TIP = '**Signal**\nEach generation, the games are split in two halves, and each half gives its own direction for the next step. Signal = how much they agree (1 = the same, 0 = unrelated), averaged over the last 5 generations.\nNear 0 = the steps follow game luck, not a real improvement: training is not getting anywhere.\nWith the automatic trial size, weak signal makes the trial changes bigger (they then stand out from the luck), clear signal makes them a little smaller.';
+const SIGNAL_TIP = '**Signal**\nEach generation, the games are split in two halves, and each half gives its own direction for the next step. Signal = how much they agree (1 = the same, 0 = unrelated), averaged over the last 5 generations.\nNear 0 = the steps follow game luck, not a real improvement: training is not getting anywhere.';
 
 /** How much recent generations' game halves agreed on the direction, or null. */
 function signal(): { a: number; label: string; cls: string } | null {
@@ -484,7 +476,7 @@ function statusHtml(): string {
   if (genSecs) parts.push(`~${genSecs.toFixed(1)} s per generation`);
   if (speed) parts.push(speed);
   const sg = signal();
-  if (sg) parts.push(`<span data-tip="${esc(SIGNAL_TIP)}">signal <b class="${sg.cls}">${sg.a.toFixed(2)} ${sg.label}</b>${state.autoSigma ? ` · trial size ${state.sigma.toFixed(3)}` : ''}</span>`);
+  if (sg) parts.push(`<span data-tip="${esc(SIGNAL_TIP)}">signal <b class="${sg.cls}">${sg.a.toFixed(2)} ${sg.label}</b></span>`);
   return parts.join(' · ');
 }
 

@@ -37,7 +37,7 @@ fn main() {
     let every: u32 = a.get(3).and_then(|s| s.parse().ok()).unwrap_or(5);
     let eval_games: u64 = a.get(4).and_then(|s| s.parse().ok()).unwrap_or(24);
     let net = from == "neural" || from == "radar";
-    let text = format!("from = {from}\npairs = {}\ngames = 12\nminutes = 2\nseed = 7\nauto_sigma = 1\nlast_secs = 10\nrandom = 1", if net { 24 } else { 12 });
+    let text = format!("from = {from}\npairs = {}\ngames = 12\nminutes = 2\nseed = 7\nlast_secs = 10\nrandom = 1", if net { 24 } else { 12 });
     let mut t = Trainer::new(Settings::parse(&text).unwrap()).unwrap();
     let reference = t.reference.clone().unwrap();
     let start = t.s.base.genome.clone();

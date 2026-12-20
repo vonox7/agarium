@@ -146,11 +146,11 @@ export interface TrainState {
   ref: number[] | null;
   /** The current bot (after the last update). */
   current: number[];
-  /** Size of the trial changes now, whether it adapts to the signal, and the thresholds it uses. */
+  /** Size of the trial changes. */
   sigma: number;
-  autoSigma: boolean;
   /** Started from random weights; tests also measure it against the unchanged strategy. */
   random: boolean;
+  /** Signal thresholds: below = mostly luck, above = clear. */
   agreeLow: number;
   agreeHigh: number;
   /** Hidden units trained now (nets; 1 = on). */

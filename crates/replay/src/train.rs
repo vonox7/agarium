@@ -136,8 +136,6 @@ pub struct Settings {
     pub opponents: String,
     /// Size of the trial changes and of the update steps, in 0..1 gene units.
     pub sigma: f32,
-    /// Adapt the trial size to how clear the direction is (see `Trainer::adapt_sigma`).
-    pub auto_sigma: bool,
     pub lr: f32,
     /// Genes tried per generation (0 = all).
     pub block: usize,
@@ -186,7 +184,6 @@ impl Settings {
             sigma: get(&kv, "sigma", match base.kind.as_str() { "neural" => 0.015, "radar" => 0.08, _ => 0.05 })?,
             lr: get(&kv, "lr", match base.kind.as_str() { "neural" => 0.004, "radar" => 0.03, _ => 0.015 })?,
             block: get(&kv, "block", 0usize)?,
-            auto_sigma: get(&kv, "auto_sigma", 0u8)? != 0,
             game_ranks: get(&kv, "game_ranks", 1u8)? != 0,
             last_secs: get(&kv, "last_secs", 0.0f64)?.max(0.0),
             weights: [w("w_alive")?, w("w_place")?, w("w_size")?],
@@ -384,7 +381,8 @@ pub struct Trainer {
     pub active: Vec<bool>,
     /// Last measured effect of each hidden unit: (generation, (effect, average output) per unit).
     effects: Option<(u32, Vec<(f32, f32)>)>,
-    /// Size of the trial changes now (the setting, or adapted: `auto_sigma`).
+    /// Size of the trial changes: the setting (runs saved while it still
+    /// adapted keep the size they had).
     sigma: f32,
     /// With `random`: the strategy the run would otherwise have started from,
     /// to measure the trained bot against.
@@ -392,7 +390,7 @@ pub struct Trainer {
 }
 
 /// Average agreement (cosine between the directions of the two game halves)
-/// below which the trial changes grow, and above which they shrink.
+/// below which the lab calls the signal mostly luck, and above which clear.
 pub const AGREE_LOW: f64 = 0.15;
 pub const AGREE_HIGH: f64 = 0.5;
 
@@ -678,9 +676,6 @@ impl Trainer {
             sigma: self.sigma,
         });
         self.generation += 1;
-        if self.s.auto_sigma {
-            self.adapt_sigma();
-        }
     }
 
     /// Go back to the bot that played generation `g` (the one tested after
@@ -697,25 +692,6 @@ impl Trainer {
         self.effects = None;
         self.m.iter_mut().for_each(|m| *m = 0.0);
         Ok(())
-    }
-
-    /// Automatic trial size: when the last generations' directions mostly
-    /// disagree between game halves, the trial changes are too small to show
-    /// through the game luck: make them bigger. When they agree clearly, make
-    /// them a little smaller (finer steps). Between half and 8x the setting.
-    fn adapt_sigma(&mut self) {
-        const WINDOW: usize = 5;
-        let n = self.history.len();
-        if n < WINDOW || n % WINDOW != 0 {
-            return;
-        }
-        let recent: Vec<f64> = self.history[n - WINDOW..].iter().map(|h| h.agree).filter(|a| a.is_finite()).collect();
-        if recent.is_empty() {
-            return;
-        }
-        let a = recent.iter().sum::<f64>() / recent.len() as f64;
-        let f = if a < AGREE_LOW { 1.3 } else if a > AGREE_HIGH { 0.85 } else { 1.0 };
-        self.sigma = (self.sigma * f).clamp(self.s.sigma * 0.5, (self.s.sigma * 8.0).min(0.3));
     }
 
     fn between_generations(&self) -> Result<(), String> {
@@ -969,7 +945,7 @@ impl Trainer {
                 .join(","),
         );
         let bools = |a: &[bool]| a.iter().map(|&x| if x { "1" } else { "0" }).collect::<Vec<_>>().join(",");
-        let _ = write!(j, "],\"random\":{},\"sigma\":{},\"autoSigma\":{},\"agreeLow\":{AGREE_LOW},\"agreeHigh\":{AGREE_HIGH},\"active\":[{}],\"effects\":", self.reference.is_some(), f(self.sigma as f64), self.s.auto_sigma, bools(&self.active));
+        let _ = write!(j, "],\"random\":{},\"sigma\":{},\"agreeLow\":{AGREE_LOW},\"agreeHigh\":{AGREE_HIGH},\"active\":[{}],\"effects\":", self.reference.is_some(), f(self.sigma as f64), bools(&self.active));
         match &self.effects {
             Some((g, e)) => {
                 let _ = write!(j, "{{\"gen\":{g},\"effect\":[{}],\"mean\":[{}]}}", e.iter().map(|x| f(x.0 as f64)).collect::<Vec<_>>().join(","), e.iter().map(|x| f(x.1 as f64)).collect::<Vec<_>>().join(","));

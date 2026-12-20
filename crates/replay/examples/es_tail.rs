@@ -36,7 +36,7 @@ fn run_parallel<T: Send, J: Sync>(jobs: &[J], f: impl Fn(&J) -> T + Sync) -> Vec
 
 fn settings(from: &str, seed: u64, last: f64) -> Settings {
     let net = from == "neural" || from == "radar";
-    let text = format!("from = {from}\npairs = {}\ngames = 12\nminutes = 2\nseed = {seed}\nauto_sigma = 1\nlast_secs = {last}", if net { 24 } else { 12 });
+    let text = format!("from = {from}\npairs = {}\ngames = 12\nminutes = 2\nseed = {seed}\nlast_secs = {last}", if net { 24 } else { 12 });
     Settings::parse(&text).unwrap()
 }
 

@@ -150,7 +150,6 @@
         <div id="labFrom" class="seg wrap" data-tip="**Starting bot**&#10;Training starts from this strategy's settings and changes them.&#10;Field bots have 11 settings; neural has 144 weights, radar 108."></div>
         <h3>What counts as good</h3>
         <div id="labWeights" class="weights"></div>
-        <label class="check" data-tip="**Automatic trial size**&#10;Every 5 generations: if the two halves of the games mostly disagree on the direction (the steps follow luck), the trial changes get bigger; if they clearly agree, a little smaller. Shown as &quot;signal&quot; under the buttons."><input type="checkbox" id="labAutoSigma"> Adjust trial size to the signal</label>
         <label class="check" data-tip="**Start from random weights**&#10;Throws away the strategy's settings and starts from random values in each setting's range. Shows whether training finds good settings on its own: the built-in strategy stays the yardstick (in the training games and the tests), and the lab shows how far the settings are from the built-in's (the same settings again, or another good set).&#10;Every hand-wired start is gone too: a net starts without its wiring."><input type="checkbox" id="labRandom"> Start from random weights</label>
         <p id="labLocked" class="hint hidden">Fixed for this run. Reset to change them.</p>
         <h3>Cores</h3>

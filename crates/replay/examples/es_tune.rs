@@ -56,7 +56,7 @@ fn main() {
     let t0 = std::time::Instant::now();
     for seed in 0..seeds {
         let net = from.starts_with("neural") || from.starts_with("radar");
-        let text = format!("from = {from}\npairs = {}\ngames = 12\nminutes = 2\nseed = {}\nauto_sigma = 1\nlast_secs = 10\n{extra}", if net { 24 } else { 12 }, 700 + seed);
+        let text = format!("from = {from}\npairs = {}\ngames = 12\nminutes = 2\nseed = {}\n{extra}", if net { 24 } else { 12 }, 700 + seed);
         let mut t = Trainer::new(Settings::parse(&text).unwrap()).unwrap();
         let start = t.s.base.genome.clone();
         let mut line = format!("seed {seed}:");
