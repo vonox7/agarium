@@ -25,8 +25,8 @@ const BUILTIN = ['hunter', 'farmer', 'coward', 'neural', 'radar'];
 const PARTS = ['Time alive', 'Leaderboard place', 'Size'];
 const PART_TIPS = [
   '**Time alive**\nShare of the game until the bot is first eaten.\nBots under test never respawn: dying is final, and every part counts 0 from then on.',
-  '**Leaderboard place**\nSampled every second, top-heavy: 1st place counts 1, 2nd ½, 3rd ⅓, 10th 1/10…\nBeing on top is worth far more than being 20th.\nShown as the typical place that average stands for (lower = better).',
-  '**Size**\nMass as a share of the current leader’s mass, sampled every second: 100% = it is the leader.',
+  '**Leaderboard place**\nSampled every second over the last 10 seconds of the game, top-heavy: 1st place counts 1, 2nd ½, 3rd ⅓, 10th 1/10…\nBeing on top is worth far more than being 20th.\nShown as the typical place that average stands for (lower = better).',
+  '**Size**\nMass as a share of the current leader’s mass, sampled every second over the last 10 seconds of the game: 100% = it is the leader.\nEarlier in the game everyone is small and the order is mostly luck.',
 ];
 const C = { test: '#ffd24f', good: '#5ee08a', grid: 'rgba(120,150,220,.14)' };
 /** Roll back when the current bot's tests are this many combined standard errors below the best bot's (see maybeRevert). */
@@ -265,6 +265,9 @@ function settingsText(): string {
     `w_place = ${prefs.w[1]}`,
     `w_size = ${prefs.w[2]}`,
     `auto_sigma = ${prefs.autoSigma ? 1 : 0}`,
+    // Place and size from the end of the game only: early on they are mostly
+    // spawn luck (measured: clearer signal, slightly better bots).
+    `last_secs = 10`,
   ].join('\n');
 }
 
