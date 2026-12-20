@@ -287,6 +287,7 @@ button.path { display: flex; flex-direction: column; align-items: stretch; justi
 .labtrain { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 24px; }
 .labtrain .col { display: flex; flex-direction: column; min-height: 0; }
 .labtrain .col2 { overflow: auto; }
+.labtrain .col2 > * { flex-shrink: 0; }
 #labChartBox { position: relative; flex: 1; min-height: 220px; }
 #labChartBox canvas { position: absolute; inset: 0; }
 .keyhint { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 400; }
