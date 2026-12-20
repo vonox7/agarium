@@ -425,6 +425,9 @@ function sizeCanvas(c: HTMLCanvasElement, h: number): CanvasRenderingContext2D {
 }
 
 const PAD = { l: 44, r: 12, t: 12, b: 26 };
+// Generations are drawn this far inside the axes, so the spread-out dots of a
+// test at generation 0 (or the last one) don't run into the axis labels.
+const INSET = 12;
 
 /** The chart's x axis: generations 0 (baseline) .. last. */
 const lastGen = (): number => Math.max(1, state?.history.length ?? 0, latest()?.gen ?? 0);
@@ -433,8 +436,8 @@ const lastGen = (): number => Math.max(1, state?.history.length ?? 0, latest()?.
 function genAt(c: HTMLCanvasElement, x: number): number {
   if (!state || (!state.history.length && !tests.length)) return -1;
   const n = lastGen();
-  const w = c.clientWidth - PAD.l - PAD.r;
-  return Math.max(0, Math.min(n, Math.round(((x - PAD.l) / w) * n)));
+  const w = c.clientWidth - PAD.l - PAD.r - 2 * INSET;
+  return Math.max(0, Math.min(n, Math.round(((x - PAD.l - INSET) / w) * n)));
 }
 
 function draw(): void {
@@ -468,7 +471,7 @@ function drawScore(): void {
   }
   lo = Math.max(0, lo - 0.03);
   hi += 0.03;
-  const px = (g: number) => PAD.l + (g / n) * (w - PAD.l - PAD.r);
+  const px = (g: number) => PAD.l + INSET + (g / n) * (w - PAD.l - PAD.r - 2 * INSET);
   const py = (v: number) => PAD.t + (1 - (v - lo) / (hi - lo)) * (h - PAD.t - PAD.b);
   // Grid + axis.
   x.strokeStyle = C.grid;

@@ -39,7 +39,7 @@ export function renderReport(el: HTMLElement, R: Report, players: PlayerMeta[], 
     </div>
 
     <h3>Strategies</h3>
-    <table class="strat">
+    <div class="scrollx"><table class="strat">
       <tr><th data-tip="**Algorithm**: the code that decides.\n**Strategy**: one set of weights for it.">Algorithm · strategy</th><th>Bots</th><th style="width:28%" data-tip="**Share of all mass**&#10;Of all the mass held by players, how much this strategy's bots held, averaged over the game.&#10;The fairest single score: it is not inflated by bot count alone.">Avg share of total mass</th><th data-tip="**Average mass**&#10;Per bot, over the whole game. Time spent dead counts as 0.">Avg mass</th><th data-tip="**Average peak**&#10;The biggest each bot ever got, averaged.">Avg peak</th><th data-tip="**Best**&#10;The biggest any of these bots got.">Best</th><th data-tip="**Kills**&#10;Players eaten completely.">Kills</th><th data-tip="**Deaths**&#10;Times eaten completely.">Deaths</th><th data-tip="**K/D**&#10;Kills per death.">K/D</th><th data-tip="**Average life**&#10;From spawn until eaten (or the end of the game).">Avg life</th><th data-tip="**Pellets per minute**&#10;How busy the bots were farming food.">Pellets/min</th></tr>
       ${strats.map((s) => `<tr>
         <td data-tip="${esc(strategyTip(s.name, algoOf[s.name]))}">${dot(scolor[s.name])}${algoOf[s.name] && algoOf[s.name] !== s.name ? `<span class="sub">${esc(algoOf[s.name])} · </span>` : ''}${esc(s.name)}</td><td>${s.count}</td>
@@ -47,15 +47,15 @@ export function renderReport(el: HTMLElement, R: Report, players: PlayerMeta[], 
         <td>${fmt(s.avg_mass)}</td><td>${fmt(s.avg_peak)}</td><td>${fmt(s.best_peak)}</td>
         <td>${s.kills}</td><td>${s.deaths}</td><td>${(s.kills / Math.max(1, s.deaths)).toFixed(2)}</td>
         <td>${fmtTime(s.avg_life_s)}</td><td>${s.pellets_per_min.toFixed(0)}</td></tr>`).join('')}
-    </table>
+    </table></div>
 
     <div class="grid2">
       <div><h3>Share of total mass over time</h3><div class="chart" id="cShare"></div><div class="legend" id="lShare"></div></div>
       <div><h3>Top 10 players · mass over time</h3><div class="chart" id="cTop"></div><div class="legend" id="lTop"></div></div>
     </div>
 
-    <div class="grid2">
-      <div><h3>Who eliminated whom <span class="sub">row ate column · % of row's kills</span></h3><div id="matrix"></div></div>
+    <div class="grid2 fitfirst">
+      <div><h3>Who eliminated whom <span class="sub">row ate column · % of row's kills</span></h3><div id="matrix" class="scrollx"></div></div>
       <div><h3>Peak mass per player <span class="sub">each dot is a player · log scale</span></h3><div class="chart" id="cDist"></div></div>
     </div>
 
