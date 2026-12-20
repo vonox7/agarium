@@ -33,6 +33,9 @@ pub struct Body {
     pub split_tick: u32,
     pub feeds: u32,
     pub alive: bool,
+    /// Last movement speed: (bits of the radius it was computed for, speed).
+    /// Saves a `powf` per cell and tick while the radius stays the same.
+    pub speed_cache: (u32, f32),
 }
 
 /// What a player wants this tick. Targets are whole world units so that the
@@ -98,6 +101,9 @@ pub struct Player {
     pub manual_respawn: bool,
     /// Deaths that count against `max_lives`.
     pub lives_lost: u32,
+    /// Last [`World::view_half`]: (bits of the `powf` base it was computed
+    /// from, result). Bots ask every tick and the size changes far less often.
+    view: std::cell::Cell<(u32, V2)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -178,6 +184,7 @@ impl World {
                     stats: PlayerStats::default(),
                     manual_respawn: false,
                     lives_lost: 0,
+                    view: std::cell::Cell::new((u32::MAX, V2::ZERO)),
                 })
                 .collect(),
             events: Vec::new(),
@@ -312,6 +319,7 @@ impl World {
             split_tick: self.tick,
             feeds: 0,
             alive: true,
+            speed_cache: (u32::MAX, 0.0),
         };
         let owner = piece.owner as usize;
         self.players[owner].cells.push(self.bodies.len() as u32);
@@ -348,6 +356,7 @@ impl World {
                 split_tick: self.tick,
                 feeds: 0,
                 alive: true,
+                speed_cache: (u32::MAX, 0.0),
             });
             did = true;
         }
@@ -376,7 +385,10 @@ impl World {
                 let d = players[b.owner as usize].target - b.pos;
                 let dist = d.len();
                 if dist > 0.5 {
-                    let max_step = k * libm::powf(b.radius, e) * dt * (dist / 40.0).min(1.0);
+                    if b.speed_cache.0 != b.radius.to_bits() {
+                        b.speed_cache = (b.radius.to_bits(), k * libm::powf(b.radius, e));
+                    }
+                    let max_step = b.speed_cache.1 * dt * (dist / 40.0).min(1.0);
                     step += d * (max_step.min(dist) / dist);
                 }
                 if b.mass > min_decay {
@@ -674,6 +686,7 @@ impl World {
                     split_tick: self.tick,
                     feeds: 0,
                     alive: true,
+                    speed_cache: (u32::MAX, 0.0),
                 });
             }
         }
@@ -839,6 +852,7 @@ impl World {
             split_tick: 0,
             feeds: 0,
             alive: true,
+            speed_cache: (u32::MAX, 0.0),
         });
         self.virus_alive += 1;
         true
@@ -886,6 +900,7 @@ impl World {
             split_tick: 0,
             feeds: 0,
             alive: true,
+            speed_cache: (u32::MAX, 0.0),
         });
         let pl = &mut self.players[p];
         pl.cells.push(idx);
@@ -905,8 +920,16 @@ impl World {
         let pl = &self.players[p];
         let sum_r: f32 = pl.cells.iter().map(|&i| self.bodies[i as usize].radius).sum();
         let base_r = mass_to_radius(self.cfg.start_mass);
-        let h = self.cfg.view_base * libm::powf((sum_r / base_r).max(1.0), self.cfg.view_exp);
-        V2::new(h * 16.0 / 9.0, h)
+        let x = (sum_r / base_r).max(1.0);
+        // Same input, same result: only `powf` is skipped (bit-identical).
+        let (key, half) = pl.view.get();
+        if key == x.to_bits() {
+            return half;
+        }
+        let h = self.cfg.view_base * libm::powf(x, self.cfg.view_exp);
+        let half = V2::new(h * 16.0 / 9.0, h);
+        pl.view.set((x.to_bits(), half));
+        half
     }
 
     /// Order-sensitive hash of the full state, used to detect replay desyncs.
