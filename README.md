@@ -60,12 +60,18 @@ Two separate ideas:
 
 | algorithm | built-in strategies | idea |
 |---|---|---|
-| `field` | `hunter` (chases prey, splits onto it), `farmer` (eats food, avoids fights), `coward` (flees, hides under viruses) | weighted steering field: food, prey, threat, memory, virus, wall, hide, split-kill; virus shots (eject into a virus until it fires at a big enemy behind it) |
-| `neural` | default weights | tiny MLP 13 → 6 → 4 (move x/y, split, eject) on the summed steering vectors (food, danger, all edible cells, viruses, walls) + size, prey strength and merge readiness; no hand-made split check (112 weights) |
-| `radar` | default weights | Egocentric radar (8 directions × {food, threat, prey, obstacle} + size, cells, merge ready); one shared net (15 → 6 → 1) scores each direction from what is ahead, beside and behind it, and the bot steers along the softmax blend; linear split and eject units, no hand-made split check (114 weights) |
+| `field` | `hunter` (chases prey, splits onto it), `farmer` (eats food, avoids fights), `coward` (flees, hides under viruses) | weighted steering field: food, prey, threat, memory, virus, wall, hide, split-kill |
+| `neural` | default weights | tiny MLP 13 → 6 → 3 (move x/y, split) on the summed steering vectors (food, danger, all edible cells, viruses, walls) + size, prey strength and merge readiness; no hand-made split check (105 weights) |
+| `radar` | default weights | Egocentric radar (8 directions × {food, threat, prey, obstacle} + size, cells, merge ready); one shared net (15 → 6 → 1) scores each direction from what is ahead, beside and behind it, and the bot steers along the softmax blend; linear split unit, no hand-made split check (108 weights) |
 | `random` | default | baseline |
 
 `glutton` is accepted as an old name for `farmer`.
+
+**Bots don't eject (`W`).** Only the human can. Ejecting made training too complicated, so it was taken out
+of every bot: the nets' eject output, the random bot's `eject_prob` and the field bots' virus shots
+(`virus_shot`: eject into a virus until it fires a new virus at a big enemy behind it). Old genomes still load;
+the removed weights are dropped. **TODO: add ejecting back once the bots are well trained without it** (as a new
+output that starts silent, like the split unit, so trained weights keep playing the same).
 
 **Tuned built-ins**: a genome file in `crates/bots/presets/<name>/` (from the lab's *Propose as the new built-in*)
 becomes that built-in: `radar` now runs the tuned genome. The hand-made original keeps playing as `radar-base`;
@@ -100,7 +106,7 @@ so there is no backpropagation; the gradient is *estimated* from games instead:
   part is extremely heavy-tailed (one game's sd is ~2.3× its mean, vs 0.01 for time alive), so by raw value a
   single lucky game would decide.
 * **Radar** is built to be trainable: one small shared net scores each of the 8 directions from 15 features (each
-  channel ahead, beside and behind, plus 3 globals; 6 tanh units, 114 weights in all), and the bot steers along the
+  channel ahead, beside and behind, plus 3 globals; 6 tanh units, 108 weights in all), and the bot steers along the
   softmax-weighted blend. The same weights judge every direction, and the blend makes the direction change smoothly
   with every weight. (The first design summed sectors into x/y through tanh units, which saturated: the direction
   snapped to compass points, weight changes did nothing, and training only made it worse.)

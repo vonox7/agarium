@@ -237,8 +237,6 @@ export interface BrainField {
   terms: [string, number, number, number][];
   dir: [number, number];
   split: boolean;
-  /** Virus shot in progress: ejects still needed, or null. */
-  shot: number | null;
   threatened: boolean;
   walls: number;
   remembered: number;
@@ -262,7 +260,7 @@ export interface BrainRadar {
   p: number[];
   /** Where it goes: the share-weighted blend of the directions. */
   dir: [number, number];
-  /** Split and eject units. */
+  /** Split unit. */
   y: number[];
   g: number[];
   nf: number;

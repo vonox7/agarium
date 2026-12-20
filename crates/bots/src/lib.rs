@@ -130,12 +130,12 @@ pub fn preset(name: &str) -> Option<Spec> {
 pub fn builtin(name: &str) -> Option<Spec> {
     // Old name, kept so earlier rosters and replays still load.
     let name = if name == "glutton" { "farmer" } else { name };
-    let field = |label: &str, g: [f32; 14]| Spec { kind: "field".into(), label: label.into(), genome: g.to_vec() };
-    //                     food prey threat margin mem  virus wall wmarg hide split smax minp forget vshot
+    let field = |label: &str, g: [f32; 13]| Spec { kind: "field".into(), label: label.into(), genome: g.to_vec() };
+    //                     food prey threat margin mem  virus wall wmarg hide split smax minp forget
     Some(match name {
-        "hunter" => field("hunter", [1.0, 3.0, 4.0, 200.0, 0.5, 0.5, 2.0, 200.0, 0.0, 1.0, 4.0, 0.06, 4.0, 1.0]),
-        "farmer" => field("farmer", [1.5, 0.8, 5.0, 350.0, 0.5, 0.5, 2.0, 200.0, 0.0, 0.0, 1.0, 0.06, 4.0, 0.0]),
-        "coward" => field("coward", [1.0, 0.3, 10.0, 700.0, 1.0, 0.4, 2.0, 250.0, 6.0, 0.0, 1.0, 0.06, 8.0, 1.0]),
+        "hunter" => field("hunter", [1.0, 3.0, 4.0, 200.0, 0.5, 0.5, 2.0, 200.0, 0.0, 1.0, 4.0, 0.06, 4.0]),
+        "farmer" => field("farmer", [1.5, 0.8, 5.0, 350.0, 0.5, 0.5, 2.0, 200.0, 0.0, 0.0, 1.0, 0.06, 4.0]),
+        "coward" => field("coward", [1.0, 0.3, 10.0, 700.0, 1.0, 0.4, 2.0, 250.0, 6.0, 0.0, 1.0, 0.06, 8.0]),
         "field" => Spec { kind: "field".into(), label: "field".into(), genome: defaults("field") },
         "neural" => Spec { kind: "neural".into(), label: "neural".into(), genome: neural::default_genome() },
         "radar" => Spec { kind: "radar".into(), label: "radar".into(), genome: radar::default_genome() },
@@ -144,29 +144,34 @@ pub fn builtin(name: &str) -> Option<Spec> {
     })
 }
 
-/// Instantiate a bot. `seed` makes its own randomness reproducible.
-/// Bring a net genome saved before an input or output was added up to date:
-/// new inputs get a zero weight in every hidden unit (appended at the end of
-/// its row), new outputs a zero row and bias (appended last, and silent:
-/// tanh(0) = 0 never fires). The old net behaves exactly as before. Other
-/// genomes are returned unchanged.
+/// Bring a net genome saved with an older shape up to date: new inputs get
+/// a zero weight in every hidden unit (appended at the end of its row), new
+/// outputs a zero row and bias (appended last, and silent: tanh(0) = 0 never
+/// fires). Outputs since removed (the last one, "eject") are dropped. Field
+/// and random genome lists drop their removed last gene.
 pub fn upgrade_genome(kind: &str, g: Vec<f32>) -> Vec<f32> {
     let (ni, nh, no) = match kind {
         "neural" => (neural::NI, neural::NH, neural::NO),
         "radar" => return upgrade_radar(g),
+        // Their last gene was removed (virus_shot / eject_prob).
+        "field" | "random" => {
+            let n = genes(kind).map_or(g.len(), |v| v.len());
+            return if g.len() == n + 1 { g[..n].to_vec() } else { g };
+        }
         _ => return g,
     };
     let full = nh * ni + nh + no * nh + no;
-    if g.len() >= full {
+    if g.len() == full {
         return g;
     }
-    // Which (inputs, outputs) shape was this saved with? Outputs were only
-    // ever added (the newest is "eject"), so try the current count first.
-    let shape = (no.saturating_sub(1)..=no).rev().find_map(|old_no| {
+    // Which (inputs, outputs) shape was this saved with? len = nh * (inputs +
+    // 1 + outputs) + outputs, so len % nh tells the output count (1..=nh).
+    let shape = (1..=nh).find_map(|old_no| {
         let rest = nh + old_no * nh + old_no;
         (g.len() >= rest && (g.len() - rest).is_multiple_of(nh) && (g.len() - rest) / nh <= ni).then(|| ((g.len() - rest) / nh, old_no))
     });
     let Some((old_ni, old_no)) = shape else { return g };
+    let keep = old_no.min(no);
     let mut out = Vec::with_capacity(full);
     for h in 0..nh {
         out.extend_from_slice(&g[h * old_ni..(h + 1) * old_ni]);
@@ -175,44 +180,49 @@ pub fn upgrade_genome(kind: &str, g: Vec<f32>) -> Vec<f32> {
     let b1 = nh * old_ni;
     out.extend_from_slice(&g[b1..b1 + nh]);
     let w2 = b1 + nh;
-    out.extend_from_slice(&g[w2..w2 + old_no * nh]);
-    out.resize(out.len() + (no - old_no) * nh, 0.0);
-    out.extend_from_slice(&g[w2 + old_no * nh..w2 + old_no * nh + old_no]);
+    out.extend_from_slice(&g[w2..w2 + keep * nh]);
+    out.resize(out.len() + (no - keep) * nh, 0.0);
+    let b2 = w2 + old_no * nh;
+    out.extend_from_slice(&g[b2..b2 + keep]);
     out.resize(full, 0.0);
     out
 }
 
-/// Radar genomes: the current shape is kept. The shape from before the
-/// "split shot" global was removed (16 features, 6 head inputs, 122 genes)
-/// drops that input's weights; the old split unit was only ever used behind
-/// the split check, so it is reset to the default (off). Anything older (the
-/// x/y design) does not map onto the direction scorer and starts over.
+/// Genes of bots that are gone: genome files that still name them load fine.
+pub const REMOVED_GENES: &[&str] = &["virus_shot", "eject_prob"];
+
+/// Radar genomes: the current shape is kept. Older shapes, newest first:
+/// * with the "eject" unit (114 genes): that unit is dropped.
+/// * with the "split shot" global (16 features, 6 head inputs, 122 genes):
+///   that input's weights are dropped; the old split unit was only ever used
+///   behind the split check, so it is reset to the default (off).
+/// * anything older (the x/y design) does not map onto the direction scorer
+///   and starts over.
 fn upgrade_radar(g: Vec<f32>) -> Vec<f32> {
     use radar::{HEAD, N_GENES, NA, NF, NH};
+    const WITH_EJECT: usize = N_GENES + NA + 1;
     const OLD_NF: usize = NF + 1;
     const OLD_NA: usize = NA + 1;
     const SHOT: usize = 13; // feature index of "split shot" (after 12 channel features + size)
-    const SHOT_HEAD: usize = 1; // head input index (after size)
-    if g.len() == N_GENES {
-        return g;
+    match g.len() {
+        N_GENES => g,
+        WITH_EJECT => g[..N_GENES].to_vec(),
+        n if n == NH * OLD_NF + 2 * NH + 2 * (OLD_NA + 1) => {
+            let mut out = Vec::with_capacity(N_GENES);
+            for h in 0..NH {
+                out.extend(g[h * OLD_NF..(h + 1) * OLD_NF].iter().enumerate().filter(|(i, _)| *i != SHOT).map(|(_, w)| *w));
+            }
+            let b1 = NH * OLD_NF;
+            out.extend_from_slice(&g[b1..b1 + 2 * NH]);
+            out.extend_from_slice(&radar::default_genome()[HEAD..HEAD + NA + 1]);
+            debug_assert_eq!(out.len(), N_GENES);
+            out
+        }
+        _ => radar::default_genome(),
     }
-    if g.len() != NH * OLD_NF + 2 * NH + 2 * (OLD_NA + 1) {
-        return radar::default_genome();
-    }
-    let mut out = Vec::with_capacity(N_GENES);
-    for h in 0..NH {
-        out.extend(g[h * OLD_NF..(h + 1) * OLD_NF].iter().enumerate().filter(|(i, _)| *i != SHOT).map(|(_, w)| *w));
-    }
-    let b1 = NH * OLD_NF;
-    out.extend_from_slice(&g[b1..b1 + 2 * NH]);
-    let d = radar::default_genome();
-    out.extend_from_slice(&d[HEAD..HEAD + NA + 1]);
-    let eject = b1 + 2 * NH + OLD_NA + 1;
-    out.extend(g[eject..eject + OLD_NA + 1].iter().enumerate().filter(|(i, _)| *i != SHOT_HEAD).map(|(_, w)| *w));
-    debug_assert_eq!(out.len(), N_GENES);
-    out
 }
 
+/// Instantiate a bot. `seed` makes its own randomness reproducible.
 pub fn make_agent(spec: &Spec, seed: u64) -> Option<Box<dyn Agent>> {
     Some(match spec.kind.as_str() {
         "field" => Box::new(FieldBot::new(&spec.genome, seed)),
@@ -310,15 +320,15 @@ pub fn default_roster(total: u32) -> Vec<Spec> {
 }
 
 #[cfg(test)]
-mod radar_upgrade_tests {
+mod upgrade_tests {
     use super::*;
 
-    /// A radar genome saved with the old "split shot" global keeps all its
-    /// other weights.
+    /// A radar genome saved with the old "split shot" global keeps its
+    /// direction scorer.
     #[test]
     fn old_radar_genome_drops_split_shot() {
-        use radar::{HEAD, N_GENES, NA, NF, NH};
-        let new: Vec<f32> = (0..N_GENES).map(|i| i as f32 + 1.0).collect();
+        use radar::{HEAD, NA, NF, NH};
+        let new: Vec<f32> = (0..HEAD + 2 * (NA + 1)).map(|i| i as f32 + 1.0).collect();
         // Build the old shape by inserting a -1 for "split shot" everywhere.
         let mut old = Vec::new();
         for h in 0..NH {
@@ -337,8 +347,42 @@ mod radar_upgrade_tests {
         assert_eq!(old.len(), 122);
         let up = upgrade_genome("radar", old);
         let d = radar::default_genome();
+        assert_eq!(up.len(), radar::N_GENES);
         assert_eq!(&up[..HEAD], &new[..HEAD]);
-        assert_eq!(&up[HEAD..HEAD + NA + 1], &d[HEAD..HEAD + NA + 1]);
-        assert_eq!(&up[HEAD + NA + 1..], &new[HEAD + NA + 1..]);
+        assert_eq!(&up[HEAD..], &d[HEAD..]);
+    }
+
+    /// A radar genome with the eject unit keeps everything else.
+    #[test]
+    fn old_radar_genome_drops_eject() {
+        let old: Vec<f32> = (0..radar::N_GENES + radar::NA + 1).map(|i| i as f32).collect();
+        assert_eq!(old.len(), 114);
+        assert_eq!(upgrade_genome("radar", old.clone()), old[..radar::N_GENES].to_vec());
+    }
+
+    /// A neural genome with the eject output keeps every other weight.
+    #[test]
+    fn old_neural_genome_drops_eject() {
+        use neural::{NH, NI, NO};
+        let old: Vec<f32> = (0..NH * NI + NH + (NO + 1) * NH + NO + 1).map(|i| i as f32).collect();
+        assert_eq!(old.len(), 112);
+        let up = upgrade_genome("neural", old.clone());
+        let w2 = NH * NI + NH;
+        let b2 = w2 + (NO + 1) * NH;
+        assert_eq!(up.len(), neural::N_GENES);
+        assert_eq!(&up[..w2 + NO * NH], &old[..w2 + NO * NH]);
+        assert_eq!(&up[w2 + NO * NH..], &old[b2..b2 + NO]);
+    }
+
+    /// Genome files naming a removed gene still load.
+    #[test]
+    fn removed_genes_are_ignored() {
+        let s = Spec::from_text("kind = field\nlabel = x\nfood = 2\nvirus_shot = 1\n").unwrap();
+        assert_eq!(s.genome.len(), field::genes().len());
+        assert_eq!(s.genome[0], 2.0);
+        assert!(Spec::from_text("kind = random\neject_prob = 0.2\n").is_ok());
+        let list = |kind: &str, n: usize| Spec::from_text(&format!("kind = {kind}\ngenes = {}\n", vec!["0.5"; n].join(" ")));
+        assert_eq!(list("field", 14).unwrap().genome.len(), 13);
+        assert_eq!(list("random", 4).unwrap().genome.len(), 3);
     }
 }

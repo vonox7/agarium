@@ -2,6 +2,7 @@
 # Started from the built-in coward; 115 generations of 12 games each.
 # Test: 1.219x +- 0.034 the previous built-in coward over 24 fresh 2-minute games (z = 6.4).
 # Score: time alive + leaderboard place (1st 1, 2nd 1/2...) + size, each relative to the average player.
+# Trained with virus shots (virus_shot = 0.97); bots no longer eject, so that gene was removed.
 # The newest file in this folder replaces the built-in genome; see crates/bots/presets/README.md.
 kind = field
 label = coward
@@ -18,4 +19,3 @@ split_kill = 0.20177174
 split_max_cells = 1.824955
 split_min_prey = 0.07643068
 forget_secs = 10.858477
-virus_shot = 0.9702878

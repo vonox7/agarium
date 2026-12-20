@@ -41,7 +41,7 @@ const PL = ['ahead', 'beside', 'behind'];
 const RADAR_F = CH.flatMap((c) => PL.map((p) => `${c} ${p}`)).concat(['size', 'cells', 'merge ready']);
 const NEURAL_IN = ['food x', 'food y', 'danger x', 'danger y', 'prey x', 'prey y', 'virus x', 'virus y', 'wall x', 'wall y', 'size', 'prey near', 'merge ready'];
 const NEURAL_GRP = ['food', 'food', 'danger', 'danger', 'prey', 'prey', 'virus', 'virus', 'wall', 'wall', 'other', 'other', 'other'];
-const OUTS = ['move x', 'move y', 'split', 'eject'];
+const OUTS = ['move x', 'move y', 'split'];
 export const DIR_ARROWS = ['→', '↘', '↓', '↙', '←', '↖', '↑', '↗'];
 
 interface Node { id: number; col: 0 | 1 | 2; label: string; group: string; block?: string; bias?: number; j?: number; note?: string }
@@ -53,23 +53,22 @@ function buildModel(kind: NetKind): Model {
   const add = (o: Omit<Node, 'id'>) => { const n = { ...o, id: nodes.length } as Node; nodes.push(n); return n.id; };
   if (kind === 'radar') {
     const f = RADAR_F.map((n, i) => add({ col: 0, label: n, group: i < 12 ? CH[(i / 3) | 0] : 'globals', block: i < 12 ? CH[(i / 3) | 0] : 'globals' }));
-    const mp = add({ col: 0, label: 'most prey', group: 'prey', block: 'heads', note: 'The strongest prey in any direction (split and eject only).' });
-    const mt = add({ col: 0, label: 'most threat', group: 'threat', block: 'heads', note: 'The strongest threat in any direction (split and eject only).' });
+    const mp = add({ col: 0, label: 'most prey', group: 'prey', block: 'heads', note: 'The strongest prey in any direction (split only).' });
+    const mt = add({ col: 0, label: 'most threat', group: 'threat', block: 'heads', note: 'The strongest threat in any direction (split only).' });
     const h = [0, 1, 2, 3, 4, 5].map((j) => add({ col: 1, label: `h${j + 1}`, group: 'hidden', bias: 90 + j, j }));
     const sc = add({ col: 2, label: 'direction score', group: 'out', note: 'Computed for each of the 8 directions with the same weights; the bot steers along the softmax blend of the scores.' });
     const sp = add({ col: 2, label: 'split', group: 'out', bias: 107, note: 'Above 0 = splits, toward where it goes.' });
-    const ej = add({ col: 2, label: 'eject', group: 'out', bias: 113, note: 'Above 0 = presses W.' });
     for (let j = 0; j < 6; j++) for (let i = 0; i < 15; i++) edges.push({ a: f[i], b: h[j], gene: j * 15 + i });
     for (let j = 0; j < 6; j++) edges.push({ a: h[j], b: sc, gene: 96 + j });
     const hin = [f[12], f[13], f[14], mp, mt];
-    [sp, ej].forEach((o, k) => hin.forEach((a, i) => edges.push({ a, b: o, gene: 102 + k * 6 + i })));
-    return { nodes, edges, ins: [...f, mp, mt], hidden: h, outs: [sc, sp, ej] };
+    hin.forEach((a, i) => edges.push({ a, b: sp, gene: 102 + i }));
+    return { nodes, edges, ins: [...f, mp, mt], hidden: h, outs: [sc, sp] };
   }
   const x = NEURAL_IN.map((n, i) => add({ col: 0, label: n, group: NEURAL_GRP[i], block: NEURAL_GRP[i] }));
   const h = [0, 1, 2, 3, 4, 5].map((j) => add({ col: 1, label: `h${j + 1}`, group: 'hidden', bias: 78 + j, j }));
-  const y = OUTS.map((n, o) => add({ col: 2, label: n, group: 'out', bias: 108 + o, note: o < 2 ? 'Together with the other move output: the direction it steers.' : o === 2 ? 'Above 0 = splits, toward where it goes.' : 'Above 0 = presses W.' }));
+  const y = OUTS.map((n, o) => add({ col: 2, label: n, group: 'out', bias: 102 + o, note: o < 2 ? 'Together with the other move output: the direction it steers.' : 'Above 0 = splits, toward where it goes.' }));
   for (let j = 0; j < 6; j++) for (let i = 0; i < 13; i++) edges.push({ a: x[i], b: h[j], gene: j * 13 + i });
-  for (let o = 0; o < 4; o++) for (let j = 0; j < 6; j++) edges.push({ a: h[j], b: y[o], gene: 84 + o * 6 + j });
+  for (let o = 0; o < 3; o++) for (let j = 0; j < 6; j++) edges.push({ a: h[j], b: y[o], gene: 84 + o * 6 + j });
   return { nodes, edges, ins: x, hidden: h, outs: y };
 }
 const MODELS: Record<NetKind, Model> = { radar: buildModel('radar'), neural: buildModel('neural') };
@@ -106,15 +105,15 @@ function radarRun(g: number[], x: number[]): RadarRun {
   const mx = Math.max(...score), e = score.map((v) => Math.exp(v - mx)), sum = e.reduce((a, b) => a + b, 0), p = e.map((v) => v / sum);
   const most = (c: number) => Math.max(0, ...[0, 1, 2, 3, 4, 5, 6, 7].map((s) => x[c * 8 + s]));
   const a = [x[32], x[33], x[34], most(2), most(1)];
-  return { F, H, score, p, a, y: [headY(g, 0, a), headY(g, 1, a)], best: p.indexOf(Math.max(...p)) };
+  return { F, H, score, p, a, y: [headY(g, 0, a)], best: p.indexOf(Math.max(...p)) };
 }
 const neuralHidden = (g: number[], x: number[] | null) => [0, 1, 2, 3, 4, 5].map((j) => {
   let a = g[78 + j];
   if (x) for (let i = 0; i < 13; i++) a += g[j * 13 + i] * x[i];
   return Math.tanh(a);
 });
-const neuralOut = (g: number[], h: number[]) => [0, 1, 2, 3].map((o) => {
-  let a = g[108 + o];
+const neuralOut = (g: number[], h: number[]) => [0, 1, 2].map((o) => {
+  let a = g[102 + o];
   for (let j = 0; j < 6; j++) a += g[84 + o * 6 + j] * h[j];
   return Math.tanh(a);
 });
@@ -127,11 +126,11 @@ function slopes(kind: NetKind, g: number[], x: number[] | null, dir: number): nu
     const h = radarHidden(g, f);
     const sc = RADAR_F.map((_, i) => h.reduce((s, hj, j) => s + g[96 + j] * (1 - hj * hj) * g[j * 15 + i], 0));
     const a = x ? radarRun(g, x).a : null;
-    const heads = [0, 1].map((k) => { const y = headY(g, k, a); return [0, 1, 2, 3, 4].map((i) => (1 - y * y) * g[102 + k * 6 + i]); });
-    return [sc, ...heads];
+    const y = headY(g, 0, a);
+    return [sc, [0, 1, 2, 3, 4].map((i) => (1 - y * y) * g[102 + i])];
   }
   const h = neuralHidden(g, x), y = neuralOut(g, h);
-  return [0, 1, 2, 3].map((o) => NEURAL_IN.map((_, i) => (1 - y[o] * y[o]) * h.reduce((s, hj, j) => s + g[84 + o * 6 + j] * (1 - hj * hj) * g[j * 13 + i], 0)));
+  return [0, 1, 2].map((o) => NEURAL_IN.map((_, i) => (1 - y[o] * y[o]) * h.reduce((s, hj, j) => s + g[84 + o * 6 + j] * (1 - hj * hj) * g[j * 13 + i], 0)));
 }
 
 // ---- evaluation -----------------------------------------------------------------
@@ -158,7 +157,7 @@ function evaluate(view: NetView): Eval {
       dir = radar.best;
       M.ins.forEach((id, i) => act[id] = i < 15 ? radar!.F[dir][i] : radar!.a[i - 12]);
       M.hidden.forEach((id, j) => act[id] = radar!.H[dir][j]);
-      act[M.outs[0]] = radar.score[dir]; act[M.outs[1]] = radar.y[0]; act[M.outs[2]] = radar.y[1];
+      act[M.outs[0]] = radar.score[dir]; act[M.outs[1]] = radar.y[0];
     } else {
       const h = neuralHidden(g, view.x), y = neuralOut(g, h);
       M.ins.forEach((id, i) => act[id] = view.x![i]);

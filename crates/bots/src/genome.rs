@@ -74,6 +74,7 @@ impl Spec {
                 "genes" => {
                     list = Some(v.split_whitespace().map(|x| x.parse::<f32>().map_err(|_| format!("bad number '{x}'"))).collect::<Result<Vec<_>, _>>()?)
                 }
+                _ if crate::REMOVED_GENES.contains(&k) => {}
                 _ => pairs.push(format!("{k}={v}")),
             }
         }

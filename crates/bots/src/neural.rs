@@ -1,4 +1,4 @@
-//! A deliberately tiny neural net (13 → 6 → 4, 112 weights) on top of the
+//! A deliberately tiny neural net (13 → 6 → 3, 105 weights) on top of the
 //! same senses the field bot uses. Small enough to draw every weight and
 //! watch every activation live in the UI; the genetic search evolves it.
 
@@ -11,7 +11,7 @@ pub const INPUTS: [&str; 13] = [
     "food x", "food y", "danger x", "danger y", "prey x", "prey y", "virus x", "virus y", "wall x", "wall y", "size", "prey near",
     "merge ready",
 ];
-pub const OUTPUTS: [&str; 4] = ["move x", "move y", "split", "eject"];
+pub const OUTPUTS: [&str; 3] = ["move x", "move y", "split"];
 pub const NI: usize = INPUTS.len();
 pub const NH: usize = 6;
 pub const NO: usize = OUTPUTS.len();
@@ -130,8 +130,8 @@ impl Agent for NeuralBot {
         self.forward();
         let dir = V2::new(self.y[0], self.y[1]);
         let dir = if dir.len2() < 1e-4 { s.food.norm_or(V2::new(1.0, 0.0)) } else { dir.norm_or(V2::ZERO) };
-        // "split" / "eject" outputs: press space / W, toward where it moves.
-        Action::toward(s.center + dir * 600.0).with_split(self.y[2] > 0.0).with_eject(self.y[3] > 0.0)
+        // "split" output: press space, toward where it moves. (Bots do not eject.)
+        Action::toward(s.center + dir * 600.0).with_split(self.y[2] > 0.0)
     }
 
     fn inspect(&self) -> Option<String> {

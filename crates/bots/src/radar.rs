@@ -12,8 +12,8 @@
 //! into x/y through tanh units; those saturated, the direction snapped to 8
 //! compass points and weights barely mattered.)
 //!
-//! Split and eject: one linear unit each, over the globals plus the strongest
-//! prey and threat signal anywhere. Nothing checks whether a split would
+//! Split: one linear unit over the globals plus the strongest prey and threat
+//! signal anywhere. (Bots do not eject.) Nothing checks whether a split would
 //! land: when to split is the net's to learn. It splits toward where it goes.
 
 use crate::genome::Gene;
@@ -33,9 +33,9 @@ pub const PLACES: [&str; 3] = ["ahead", "beside", "behind"];
 /// Features of one direction.
 pub const NF: usize = CHANNELS.len() * PLACES.len() + GLOBALS.len();
 pub const NH: usize = 6;
-/// Inputs of the split / eject units: globals + strongest prey + strongest threat.
+/// Inputs of the split unit: globals + strongest prey + strongest threat.
 pub const NA: usize = GLOBALS.len() + 2;
-pub const HEADS: [&str; 2] = ["split", "eject"];
+pub const HEADS: [&str; 1] = ["split"];
 /// Layout: W1 (NH x NF), b1 (NH), W2 (NH: hidden -> score), then per head NA weights + bias.
 pub const N_GENES: usize = NH * NF + NH + NH + HEADS.len() * (NA + 1);
 pub const B1: usize = NH * NF;
@@ -61,7 +61,7 @@ pub fn feature_names() -> Vec<String> {
     v
 }
 
-/// Names of the split / eject unit inputs.
+/// Names of the split unit inputs.
 pub fn head_input_names() -> Vec<String> {
     let mut v: Vec<String> = GLOBALS.iter().map(|g| g.to_string()).collect();
     v.push("most prey".into());
@@ -94,7 +94,7 @@ pub fn genes() -> Vec<Gene> {
 /// obstacles ahead or beside, and likes a threat behind (running away).
 /// Split starts just below firing on the strongest prey (it is never told
 /// whether a split would land, so blind splits lose mass; training decides
-/// when); never eject. Hidden 2..6 start silent for training to use.
+/// when). Hidden 2..6 start silent for training to use.
 pub fn default_genome() -> Vec<f32> {
     let mut g = vec![0.0; N_GENES];
     let f = |c: usize, p: usize| c * PLACES.len() + p;
@@ -113,7 +113,6 @@ pub fn default_genome() -> Vec<f32> {
     g[W2] = 3.0;
     g[HEAD + GLOBALS.len()] = 1.0; // most prey > split
     g[HEAD + NA] = -1.05; // split bias: off even at full prey, barely
-    g[HEAD + (NA + 1) + NA] = -1.0; // eject bias: off
     g
 }
 
@@ -128,15 +127,15 @@ pub struct RadarBot {
     score: [f32; SECTORS],
     p: [f32; SECTORS],
     dir: V2,
-    /// Split and eject unit values.
-    y: [f32; 2],
+    /// Split unit value.
+    y: [f32; HEADS.len()],
 }
 
 impl RadarBot {
     pub fn new(genome: &[f32]) -> Self {
         let mut g = genome.to_vec();
         g.resize(N_GENES, 0.0);
-        RadarBot { g, per: Perception::new(5.0), x: [0.0; NI], h: [[0.0; NH]; SECTORS], score: [0.0; SECTORS], p: [0.0; SECTORS], dir: V2::ZERO, y: [0.0; 2] }
+        RadarBot { g, per: Perception::new(5.0), x: [0.0; NI], h: [[0.0; NH]; SECTORS], score: [0.0; SECTORS], p: [0.0; SECTORS], dir: V2::ZERO, y: [0.0; HEADS.len()] }
     }
 
     /// Features of direction `s`.
@@ -298,7 +297,7 @@ impl Agent for RadarBot {
         } else {
             self.dir.norm_or(V2::ZERO)
         };
-        Action::toward(c + dir * 600.0).with_split(self.y[0] > 0.0).with_eject(self.y[1] > 0.0)
+        Action::toward(c + dir * 600.0).with_split(self.y[0] > 0.0)
     }
 
     fn inspect(&self) -> Option<String> {
@@ -314,7 +313,7 @@ impl Agent for RadarBot {
         j.push_str(&GLOBALS.iter().map(|s| format!("\"{s}\"")).collect::<Vec<_>>().join(","));
         j.push_str("],\"features\":[");
         j.push_str(&names(&feature_names()));
-        j.push_str("],\"heads\":[\"split\",\"eject\"],\"headInputs\":[");
+        j.push_str("],\"heads\":[\"split\"],\"headInputs\":[");
         j.push_str(&names(&head_input_names()));
         j.push_str("],\"x\":[");
         list(&mut j, &self.x);
