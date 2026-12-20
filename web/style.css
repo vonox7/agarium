@@ -540,3 +540,6 @@ svg.cmpchart .win { fill: rgba(255,255,255,.04); stroke: rgba(255,255,255,.15); 
   .exploreSummary div:first-child { grid-column: span 2; border-bottom: 1px solid var(--line); }
   .exploreSummary div:nth-child(2) { border-left: none; }
 }
+#labExploreTip { margin: 6px 0 0 24px; line-height: 1.45; }
+#labExploreTip b { color: var(--text, #e6ecff); }
+#labExploreTipBtn { display: block; margin-top: 4px; padding: 0; background: none; border: 0; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }

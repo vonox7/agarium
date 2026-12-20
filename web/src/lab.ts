@@ -163,6 +163,12 @@ export function initLab(hooks: LabHooks): void {
     syncForm();
     if (!prefs.explore) draw();
   };
+  $('#labExploreTipBtn').onclick = () => {
+    if (state || measuring) return;
+    prefs.explore = true;
+    savePrefs();
+    syncForm();
+  };
   $('#exploreCalibrate').onclick = () => void measureSpeed();
   $('#labFrom').onclick = (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-from]');
@@ -598,6 +604,9 @@ function syncForm(): void {
   const rnd = $<HTMLInputElement>('#labRandom');
   rnd.checked = state ? state.random : prefs.random;
   rnd.disabled = locked;
+  // A single random net is a lottery for these kinds; exploring many pays off.
+  const lottery = !state && !exploring && prefs.random && ['neural', 'radar'].includes(kindOf(prefs.from));
+  $('#labExploreTip').classList.toggle('hidden', !lottery);
   $('#labLocked').classList.toggle('hidden', !locked);
   const workers = $<HTMLInputElement>('#labWorkers');
   workers.disabled = measuring;

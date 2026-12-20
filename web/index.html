@@ -163,6 +163,7 @@
         <h3>Training mode</h3>
         <div class="seg" id="labMode"><button data-search="0" class="on">Single run</button><button data-search="1">Explore starts</button></div>
         <label id="labRandomRow" class="check" data-tip="**Start from random weights**&#10;The selected strategy stays the reference for tests. Neural starts with small random weights and biases (±0.25), with the full range available during training. Other settings start across their full ranges. Inactive units stay off."><input type="checkbox" id="labRandom"> Start from random weights</label>
+        <p id="labExploreTip" class="hint hidden">Random nets vary a lot: some starts barely learn. <b>Explore starts</b> trains many and keeps the best. <button id="labExploreTipBtn" class="link">Switch to Explore starts</button></p>
         <p id="labLocked" class="hint hidden">Fixed for this run. Reset to change them.</p>
         <h3>Cores</h3>
         <label class="workers" data-tip="**Workers**&#10;Each one runs a whole game on its own CPU core.&#10;More = faster, but the computer gets busier."><input type="range" id="labWorkers" min="1" max="8"><span id="labWorkersN"></span></label>
