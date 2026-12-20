@@ -50,6 +50,8 @@ export interface AgariumExports {
   respawn(): void;
   /** Bot replay at its end: continue live with 10 lives each. 1 = ok, negative = -(error length). */
   extend_live(): number;
+  rewind_live(): number;
+  resume_live(): number;
   stop(): void;
   // ---- training (workers) ----
   /** Job text in in_buf; scores text in out. Length, or -(error length). */

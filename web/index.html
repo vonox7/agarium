@@ -38,6 +38,7 @@
         <h3>Controls</h3>
         <div class="keys play-only"><span><kbd>Mouse</kbd> move</span><span><kbd>Space</kbd> split</span><span><kbd>W</kbd> eject</span><span><kbd>P</kbd> pause</span></div>
         <div class="keys replay-only"><span><kbd>Space</kbd> pause</span><span><kbd>← →</kbd> ±5 s</span></div>
+        <div class="keys watch-only"><span><kbd>Space</kbd> pause</span><span><kbd>←</kbd> rewind 5 s, slow motion</span><span><kbd>Enter</kbd> back to live</span></div>
         <div class="keys"><span><kbd>Click</kbd> follow</span><span><kbd>↑ ↓</kbd> next on the leaderboard</span><span><kbd>Drag</kbd> pan</span><span><kbd>Wheel</kbd> zoom</span><span><kbd>L</kbd> leader</span><span><kbd>M</kbd> whole map</span></div>
         <div class="keys"><span><kbd>R</kbd> report</span><span><kbd>I</kbd> intent arrows</span><span><kbd>H</kbd> this help</span><span><kbd>D</kbd> performance</span><span><kbd>Esc</kbd> menu</span></div>
       </div>
@@ -71,6 +72,8 @@
         <option value="2">2×</option><option value="4">4×</option><option value="8">8×</option>
         <option value="16">16×</option><option value="32">32×</option><option value="64">64×</option>
       </select>
+      <button id="btnRewind" class="icon" data-tip="**Rewind**&#10;Freeze the live game and watch the last 10 s again in slow motion,&#10;with the bots' brains. Then go back to live.&#10;Key `←` 5 s · `Backspace` 10 s">⏪</button>
+      <button id="btnLive" class="primary" data-tip="**Back to live**&#10;The live game carries on from where you rewound.&#10;Playing up to the end goes live too.&#10;Key `Enter`">● Live <kbd>Enter</kbd></button>
       <button id="btnExtend" class="primary hidden" data-tip="**Keep it going**&#10;When the recording ends, the bots carry on playing live.&#10;From then on every bot has **10 lives**:&#10;the last one left wins.">Keep it going ∞</button>
     </div>
     <div id="camCtl" class="seg" data-tip="**Camera**&#10;**Click** a cell or a leaderboard row to follow it.&#10;**Drag** to pan, **scroll** to zoom.">
