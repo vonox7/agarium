@@ -242,12 +242,9 @@ impl Job {
 
     /// Plays the game headless; one score per candidate (copies averaged).
     pub fn run(&self) -> Result<Vec<Score>, String> {
-        let (mut m, first) = self.start()?;
-        let mut sc = Scorer::new(m.world.players.len(), m.world.cfg.tick_rate);
-        for _ in 0..self.ticks {
-            m.step();
-            sc.observe(&m.world);
-        }
+        let mut sc: Option<Scorer> = None;
+        let first = self.play(|w| sc.get_or_insert_with(|| Scorer::new(w.players.len(), w.cfg.tick_rate)).observe(w))?;
+        let sc = sc.ok_or("no ticks")?;
         // Normalize by the opponents' average.
         let mut avg = [0.0f64; 3];
         for i in 0..first {
@@ -267,6 +264,18 @@ impl Job {
                 s
             })
             .collect())
+    }
+
+    /// Plays the game headless, showing `obs` the world after every tick.
+    /// Returns the index of the first bot under test (candidate c's copies
+    /// follow at `first + c * copies`).
+    pub fn play(&self, mut obs: impl FnMut(&World)) -> Result<usize, String> {
+        let (mut m, first) = self.start()?;
+        for _ in 0..self.ticks {
+            m.step();
+            obs(&m.world);
+        }
+        Ok(first)
     }
 
     /// Plays the same game again, recording it as a replay.
