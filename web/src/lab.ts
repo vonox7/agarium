@@ -29,7 +29,7 @@ const PART_TIPS = [
   '**Leaderboard place**\nSampled every second, top-heavy: 1st place counts 1, 2nd ½, 3rd ⅓, 10th 1/10…\nBeing on top is worth far more than being 20th.\nShown as the typical place that average stands for (lower = better).',
   '**Size**\nMass as a share of the current leader’s mass, sampled every second: 100% = it is the leader.',
 ];
-const C = { test: '#ffd24f', good: '#5ee08a', grid: 'rgba(120,150,220,.14)', trend: '#6ee7ff' };
+const C = { test: '#ffd24f', good: '#5ee08a', grid: 'rgba(120,150,220,.14)' };
 /** Roll back when the current bot's tests are this many combined standard errors below the best bot's (see maybeRevert). */
 const REVERT_Z = 2.5;
 /** A run's fixed shape: center + 12 pairs of trial changes (24 for nets), 2-minute games.
@@ -499,73 +499,6 @@ function statusHtml(): string {
 
 const testAt = (gen: number): Test | undefined => tests.find((t) => t.gen === gen);
 
-// ---- trend ------------------------------------------------------------------------
-//
-// One test has about ±0.05 of luck, while training gains ~1% per 5 generations,
-// so test to test the line mostly shows luck. The trend pools neighboring tests:
-// a local linear fit at every generation, each test weighted by its own ±
-// (1 / se²) and by closeness (Gaussian, `trendWidth` generations). Its ± is the
-// fit's own standard error. Going back to an earlier bot starts a new segment
-// from that bot's test.
-
-interface TrendPt { g: number; v: number; se: number }
-interface TrendFit { v: number; se: number; slope: number; slopeSe: number }
-const trendWidth = (): number => Math.max(8, Math.min(40, lastGen() / 6));
-
-/** Segments of tests between rollbacks; a segment after a rollback starts at the bot it went back to. */
-function trendSegments(): TrendPt[][] {
-  const segs: TrendPt[][] = [[]];
-  for (const t of tests) {
-    segs.at(-1)!.push({ g: t.gen, v: level(t), se: Math.max(t.se, 1e-3) });
-    const back = t.revertedTo != null ? testAt(t.revertedTo) : undefined;
-    if (back) segs.push([{ g: t.gen, v: level(back), se: Math.max(back.se, 1e-3) }]);
-  }
-  return segs.filter((s) => s.length > 0);
-}
-
-/** Local linear fit of `pts` at generation `x` (local mean with one point in reach). */
-function fitAt(pts: TrendPt[], x: number, width: number): TrendFit | null {
-  let s0 = 0, s1 = 0, s2 = 0;
-  const w = pts.map((p) => {
-    const d = (p.g - x) / width;
-    const k = Math.exp(-0.5 * d * d) / (p.se * p.se);
-    s0 += k; s1 += k * (p.g - x); s2 += k * (p.g - x) ** 2;
-    return k;
-  });
-  if (s0 <= 0) return null;
-  const det = s0 * s2 - s1 * s1;
-  let v = 0, varV = 0, slope = 0, varS = 0;
-  if (pts.length >= 2 && det > 1e-9 * s0 * s2) {
-    pts.forEach((p, i) => {
-      const d = p.g - x;
-      const l = (w[i] * (s2 - s1 * d)) / det;
-      const m = (w[i] * (s0 * d - s1)) / det;
-      v += l * p.v; varV += l * l * p.se * p.se;
-      slope += m * p.v; varS += m * m * p.se * p.se;
-    });
-  } else {
-    pts.forEach((p, i) => { const l = w[i] / s0; v += l * p.v; varV += l * l * p.se * p.se; });
-    varS = NaN;
-  }
-  return { v, se: Math.sqrt(varV), slope, slopeSe: Math.sqrt(varS) };
-}
-
-/** The trend at generation g (in the segment that covers it), or null. */
-function trendAt(g: number): TrendFit | null {
-  const seg = trendSegments().filter((s) => s[0].g <= g && s.length >= 1).at(-1);
-  if (!seg || seg.length < 2 || g > seg.at(-1)!.g) return null;
-  return fitAt(seg, g, trendWidth());
-}
-
-/** "Trend 1.07× ± 0.02 · +0.8% per 10 generations ± 0.6" for the latest test, or ''. */
-function trendText(): string {
-  const t = latest();
-  const f = t ? trendAt(t.gen) : null;
-  if (!f) return '';
-  const per10 = (f.slope * 10 * 100).toFixed(1), se10 = (2 * f.slopeSe * 10 * 100).toFixed(1);
-  return `Trend now ${f.v.toFixed(2)}× ± ${(2 * f.se).toFixed(2)}${Number.isFinite(f.slopeSe) ? ` · ${f.slope >= 0 ? '+' : ''}${per10}% per 10 generations ± ${se10}` : ''}`;
-}
-
 // ---- charts ---------------------------------------------------------------
 
 function sizeCanvas(c: HTMLCanvasElement, h: number): CanvasRenderingContext2D {
@@ -676,32 +609,6 @@ function drawScore(): void {
       x.beginPath(); x.arc(px(t.gen) + dx, y, 1.8, 0, Math.PI * 2); x.fill();
     });
   }
-  // The trend (see trendAt): the main read, with ±2 standard errors.
-  for (const seg of trendSegments()) {
-    if (seg.length < 2) continue;
-    const a = seg[0].g, b = seg.at(-1)!.g;
-    const fits: [number, TrendFit][] = [];
-    for (let k = 0; k <= 40; k++) {
-      const g = a + ((b - a) * k) / 40;
-      const f = fitAt(seg, g, trendWidth());
-      if (f) fits.push([g, f]);
-    }
-    x.fillStyle = 'rgba(110,231,255,.16)';
-    x.beginPath();
-    fits.forEach(([g, f], i) => (i ? x.lineTo(px(g), py(f.v + 2 * f.se)) : x.moveTo(px(g), py(f.v + 2 * f.se))));
-    for (const [g, f] of [...fits].reverse()) x.lineTo(px(g), py(f.v - 2 * f.se));
-    x.closePath(); x.fill();
-    x.strokeStyle = C.trend; x.lineWidth = 2.5;
-    x.beginPath();
-    fits.forEach(([g, f], i) => (i ? x.lineTo(px(g), py(f.v)) : x.moveTo(px(g), py(f.v))));
-    x.stroke();
-  }
-  const tt = trendText();
-  if (tt) {
-    x.textAlign = 'left';
-    x.fillStyle = C.trend;
-    x.fillText(tt, PAD.l + 8, PAD.t + (d0 != null ? 28 : 12));
-  }
   // Tests: each with ±2 standard errors, joined thinly (test to test is mostly
   // luck). After a rollback the line drops back (dashed) to the bot training
   // went back to.
@@ -759,8 +666,6 @@ function genTip(g: number): string {
     }
     if (t.revertedTo != null) lines.push(`Clearly worse than the best bot so far, so training **went back** to ${t.revertedTo ? `the bot of generation ${t.revertedTo}` : 'the starting bot'}.`);
   } else if (g > 0) lines.push(`Not tested (every ${TEST_EVERY} generations).`);
-  const tr = trendAt(g);
-  if (tr) lines.push(`**Trend** here: ${tr.v.toFixed(2)}× ± ${(2 * tr.se).toFixed(2)} (neighboring tests pooled; a single test is mostly luck)`);
   const d = refDist(botAfter(g));
   if (d != null) lines.push(`Its settings are **${distPct(d)}** of their range away from the built-in's (the random start: ${distPct(refDist(state!.start)!)}).`);
   const h = state!.history[g - 1];

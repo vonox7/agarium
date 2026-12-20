@@ -162,10 +162,6 @@ so there is no backpropagation; the gradient is *estimated* from games instead:
 James-Stein) scales each step, so a generation that is mostly luck barely moves the bot (`shrink = 0` turns it off).
 Typical shares: neural ~0.5, radar ~0.4, coward ~0.25, hunter often 0. The lab's *signal* shows it.
 
-**Trend**: one test has about ±0.05 of luck while training gains ~1% per 5 generations, so the test line alone looks
-random. The chart draws a trend: a local linear fit at every generation, each test weighted by 1/se² and by closeness
-(Gaussian, lastGen/6 generations, 8..40), with its own ±2 standard errors and slope; it restarts after going back.
-
 **Measuring progress**: before the first generation (the *baseline*) and every 5 generations (and on pause),
 the current bot and the run's unchanged starting bot, 20 of each (one life each), play 24 fresh games (seeds never used in
 training) among 120 bots of the default mix, compared game by game. That test is the lab's progress line (every game a dot), with ±2 standard
