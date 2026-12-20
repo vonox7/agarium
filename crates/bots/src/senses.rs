@@ -12,6 +12,11 @@
 use sim::{Kind, Observation, V2, split_reach};
 
 
+/// Food is read in the middle of the view only: this share of its width and
+/// height (half its area). Food near the screen edge is far away, and other
+/// cells usually eat it first.
+pub const FOOD_VIEW: f32 = 0.71;
+
 /// Direction sectors of the radar's food sense ([`Perception::food_sectors`]).
 pub const SECTORS: usize = 8;
 
@@ -90,6 +95,9 @@ pub struct Perception {
     pub food_sectors: [f32; SECTORS],
     need: Need,
     cells: Vec<(V2, f32, f32)>,
+    thinks: u32,
+    /// Last food read: (sum vector, count).
+    food_last: (V2, f32),
     /// Edible cells (pos, mass, distance from my center).
     edible: Vec<(V2, f32, f32)>,
     /// The edible cells binned into squares of the cluster reach (counting
@@ -138,7 +146,16 @@ impl Perception {
         self.cells.extend(o.my_cells().map(|b| (b.pos, b.radius, b.mass)));
         self.seen.clear();
         self.edible.clear();
-        self.food_sectors = [0.0; SECTORS];
+        // Food is read every 2nd think (it changes slowly) and reused in
+        // between. The phase is a hashed bit of the player index: bots think
+        // in slots of index mod think interval (see `Match::step`), and a hash
+        // splits every slot about in half for any interval, so each tick about
+        // half the thinking bots read food (no heavy and light ticks).
+        self.thinks += 1;
+        let fresh = (self.thinks + (o.me.wrapping_mul(0x9E37_79B9) >> 31)) % 2 == 1;
+        if fresh {
+            self.food_sectors = [0.0; SECTORS];
+        }
         let center = o.my_center();
         let mut s = Senses { center, ..Default::default() };
         if self.cells.is_empty() {
@@ -151,14 +168,16 @@ impl Perception {
         s.mass = o.my_mass();
         let big = s.big;
 
-        // Food: one pass, far pellets in lumps.
+        // Food: one pass over the middle of the view, far pellets in lumps.
         let mut food = V2::ZERO;
         let mut food_n = 0.0f32;
         let near = big.1 + 150.0;
         let inv_near2 = 1.0 / (near * near);
         let sectors = &mut self.food_sectors;
-        if self.need.sectors {
-            o.for_each_food_lump(|pos, n| {
+        if !fresh {
+            (food, food_n) = self.food_last;
+        } else if self.need.sectors {
+            o.for_each_food_lump(FOOD_VIEW, |pos, n| {
                 let d = pos - center;
                 let d2 = d.len2();
                 food += d * (n / d2.max(400.0));
@@ -166,11 +185,14 @@ impl Perception {
                 sectors[sector_of(d)] += n / (1.0 + d2 * inv_near2);
             });
         } else {
-            o.for_each_food_lump(|pos, n| {
+            o.for_each_food_lump(FOOD_VIEW, |pos, n| {
                 let d = pos - center;
                 food += d * (n / d.len2().max(400.0));
                 food_n += n;
             });
+        }
+        if fresh {
+            self.food_last = (food, food_n);
         }
 
         let nearest = |p: V2| *cells.iter().min_by(|a, c| (a.0 - p).len2().total_cmp(&(c.0 - p).len2())).unwrap();
