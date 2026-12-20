@@ -20,6 +20,17 @@ pub fn genes() -> Vec<Gene> {
     ]
 }
 
+/// Gene layout of the tracker: the field bot's genes plus two that use
+/// motion (see [`Perception::tracking`]). With both at 0 it plays exactly
+/// like the field bot with the same genes.
+pub fn tracker_genes() -> Vec<Gene> {
+    let mut g = genes();
+    g.push(Gene::new("threat_ahead", 0.25, 0.0, 2.0));
+    g.push(Gene::new("prey_ahead", 0.5, 0.0, 2.0));
+    g.push(Gene::new("approach", 1.0, 0.0, 4.0));
+    g
+}
+
 /// Steering = weighted sum of the sensed vectors. Different weights give
 /// clearly different personalities (hunter, farmer, coward...).
 pub struct FieldBot {
@@ -33,6 +44,11 @@ pub struct FieldBot {
 impl FieldBot {
     pub fn new(genome: &[f32], seed: u64) -> Self {
         FieldBot { per: Perception::new(), g: genome.to_vec(), rng: Rng::new(seed), wander: V2::ZERO, last: None }
+    }
+
+    /// The tracker: a field bot that sees how cells move ([`tracker_genes`]).
+    pub fn tracker(genome: &[f32], seed: u64) -> Self {
+        FieldBot { per: Perception::tracking(gene(genome, 11), gene(genome, 12), gene(genome, 13)), ..FieldBot::new(genome, seed) }
     }
 }
 

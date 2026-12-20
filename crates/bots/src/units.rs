@@ -64,8 +64,8 @@ pub fn of_genes(kind: &str) -> Vec<Option<usize>> {
     }
 }
 
-/// The units a fresh run trains: the hand-wired ones (neural: move x, move y,
-/// split; radar: the first unit), plus any unit the genome already uses.
+/// The units a fresh run trains: the hand-wired ones (neural: the split unit
+/// and units 2 and 3; radar: the first unit), plus any unit the genome already uses.
 pub fn initial(kind: &str, genome: &[f32]) -> Vec<bool> {
     let wired: &[usize] = match kind {
         "neural" => &[0, 1, 2],
@@ -200,9 +200,9 @@ mod tests {
         assert!(g[4 * neural::NI..5 * neural::NI].iter().any(|&w| w != 0.0));
         // Pruning h1 (split unit, weight 3 into split): its average is folded into the split bias.
         let b2 = w2 + neural::NO * neural::NH;
-        let split_bias = g[b2 + 5];
+        let split_bias = g[b2 + neural::SPLIT];
         prune("neural", &mut g, 0, -0.5);
-        assert!((g[b2 + 5] - (split_bias - 1.5)).abs() < 1e-6);
+        assert!((g[b2 + neural::SPLIT] - (split_bias - 1.5)).abs() < 1e-6);
         assert!(g.iter().zip(&u).all(|(&v, &x)| x != Some(0) || v == 0.0));
     }
 }

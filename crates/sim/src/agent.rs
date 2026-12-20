@@ -42,6 +42,10 @@ impl<'a> Observation<'a> {
     pub fn cfg(&self) -> &Config {
         &self.world.cfg
     }
+    /// Normal (unboosted) move speed of a cell of this radius, units per second.
+    pub fn speed(&self, radius: f32) -> f32 {
+        self.world.speed(radius)
+    }
     pub fn alive(&self) -> bool {
         self.world.players[self.me as usize].alive
     }

@@ -13,12 +13,12 @@
 const COLORS: Record<string, string> = {
   food: '#96c8ff', prey: '#ffd24f', danger: '#ff5e7a', threat: '#ff5e7a',
   virus: '#55e37a', obstacle: '#55e37a', wall: '#8f7bff', hide: '#4fd1ff', decision: '#ffffff',
-  hunter: '#f0525c', farmer: '#f08a34', coward: '#3e9cf0', neural: '#a66cf5', radar: '#e8559e', 'radar-base': '#8b335f',
+  hunter: '#f0525c', farmer: '#f08a34', coward: '#3e9cf0', tracker: '#c9925a', neural: '#a66cf5', radar: '#e8559e', 'radar-base': '#8b335f', sidestep: '#ffa94d',
   field: '#2fbfae', random: '#8e97ab', human: '#ffc83d', safe: '#9fb0d8', threatened: '#ff6b81',
 };
 
 // Two different things:
-//  * an ALGORITHM is the code that decides (field, neural, radar, random);
+//  * an ALGORITHM is the code that decides (field, tracker, neural, radar, random);
 //  * a STRATEGY is one set of weights for an algorithm. The field algorithm has
 //    three hand-made strategies (hunter, farmer, coward); the nets come with
 //    default weights, and evolution or {gene=…} overrides make new strategies.
@@ -26,8 +26,9 @@ const COLORS: Record<string, string> = {
 const ALGORITHM: Record<string, string> = {
   human: '{human}\nYou, steering with the mouse.',
   field: 'Adds up weighted pulls ({food}, {prey}, {danger}, {wall}…) and moves along the sum.\nStrategies = different weights: {hunter}, {farmer}, {coward}.',
-  neural: 'A tiny neural net that decides **how much each pull counts**: {food}, {danger}, {prey}, {virus}, {wall}.\nIt reads only facts that don’t depend on direction (how strong each pull is, how they line up, whether a threat or prey is in split reach), so it behaves the same whichever way it faces: **16 inputs → 6 → 5 gains + split**.',
-  radar: 'A neural net that sees the screen as **8 directions × 4 senses**: {food}, {threat}, {prey}, {obstacle}.\nOne small net scores **each direction** from what is ahead, beside and behind it; the bot goes the way of the best scores.',
+  tracker: 'The {hunter}’s steering field, plus **motion**: it remembers where every cell was at its last look, so it knows how they move.\nIt judges threats and prey **where they will be** (`lookahead`), fears a threat more while it comes closer and less while it moves away (`approach`), and splits where the prey is going.\nWith both genes at 0 it plays exactly like the hunter.',
+  neural: 'A tiny neural net that decides **how much each pull counts**: {food}, {danger}, {prey}, {virus}, {wall}, {hide}, {sidestep} (across the danger, toward open space).\nIt reads only facts that don’t depend on direction (how strong each pull is, how they line up, whether a threat or prey is in split reach, whether a split would land), so it behaves the same whichever way it faces: **17 inputs → 6 → 7 gains + split**. A split always goes for the best prey.',
+  radar: 'A neural net that sees the screen as **8 directions × 4 senses**: {food}, {threat}, {prey}, {obstacle}.\nOne small net scores **each direction** from what is ahead, beside and behind it; the bot goes the way of the best scores. It splits when a split would land, at the best prey.',
   random: 'Baseline: moves and splits **at random**.\nThe floor every strategy should beat.',
 };
 

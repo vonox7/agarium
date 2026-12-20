@@ -12,9 +12,15 @@
 //! into x/y through tanh units; those saturated, the direction snapped to 8
 //! compass points and weights barely mattered.)
 //!
-//! Split: one linear unit over the globals plus the strongest prey and threat
-//! signal anywhere. (Bots do not eject.) Nothing checks whether a split would
-//! land: when to split is the net's to learn. It splits toward where it goes.
+//! Split: one linear unit over the globals, the strongest prey and threat
+//! signal anywhere, and "split shot" (a split now would land on the best
+//! prey, as the hunter checks). (Bots do not eject.) When to split is the
+//! net's to learn; the split is aimed at the best prey, not along the move.
+//!
+//! Threats are judged against each of my cells (a cell that can eat my
+//! smallest piece is a threat to that piece, measured from it), and a cell
+//! my biggest cell can eat is prey even when it also threatens a small piece
+//! of mine: then it shows in both channels.
 
 use crate::genome::Gene;
 use crate::senses::{Perception, sector_of};
@@ -33,8 +39,8 @@ pub const PLACES: [&str; 3] = ["ahead", "beside", "behind"];
 /// Features of one direction.
 pub const NF: usize = CHANNELS.len() * PLACES.len() + GLOBALS.len();
 pub const NH: usize = 6;
-/// Inputs of the split unit: globals + strongest prey + strongest threat.
-pub const NA: usize = GLOBALS.len() + 2;
+/// Inputs of the split unit: globals + strongest prey + strongest threat + split shot.
+pub const NA: usize = GLOBALS.len() + 3;
 pub const HEADS: [&str; 1] = ["split"];
 /// Layout: W1 (NH x NF), b1 (NH), W2 (NH: hidden -> score), then per head NA weights + bias.
 pub const N_GENES: usize = NH * NF + NH + NH + HEADS.len() * (NA + 1);
@@ -66,6 +72,7 @@ pub fn head_input_names() -> Vec<String> {
     let mut v: Vec<String> = GLOBALS.iter().map(|g| g.to_string()).collect();
     v.push("most prey".into());
     v.push("most threat".into());
+    v.push("split shot".into());
     v
 }
 
@@ -92,9 +99,9 @@ pub fn genes() -> Vec<Gene> {
 
 /// Hand-wired start: hidden 1 likes food and prey ahead, dislikes threats and
 /// obstacles ahead or beside, and likes a threat behind (running away).
-/// Split starts just below firing on the strongest prey (it is never told
-/// whether a split would land, so blind splits lose mass; training decides
-/// when). Hidden 2..6 start silent for training to use.
+/// Split starts just below firing on the strongest prey, with "split shot"
+/// at 0 (wiring it in measured 7% worse for the hand-made radar: training
+/// decides when splitting pays). Hidden 2..6 start silent for training to use.
 pub fn default_genome() -> Vec<f32> {
     let mut g = vec![0.0; N_GENES];
     let f = |c: usize, p: usize| c * PLACES.len() + p;
@@ -129,6 +136,10 @@ pub struct RadarBot {
     dir: V2,
     /// Split unit value.
     y: [f32; HEADS.len()],
+    /// A split now would land on the best prey (1) or not (0).
+    shot: f32,
+    /// My cells (pos, radius, mass) at this think (kept to reuse the buffer).
+    mine: Vec<(V2, f32, f32)>,
     /// Units that feed the score (the others cannot change what it does: skipped).
     live: Vec<usize>,
     stats: Option<crate::units::Sink>,
@@ -138,7 +149,7 @@ impl RadarBot {
     pub fn new(genome: &[f32]) -> Self {
         let mut g = genome.to_vec();
         g.resize(N_GENES, 0.0);
-        RadarBot { g, per: Perception::radar(), x: [0.0; NI], h: [[0.0; NH]; SECTORS], score: [0.0; SECTORS], p: [0.0; SECTORS], dir: V2::ZERO, y: [0.0; HEADS.len()], live: Vec::new(), stats: None }
+        RadarBot { g, per: Perception::radar(), x: [0.0; NI], h: [[0.0; NH]; SECTORS], score: [0.0; SECTORS], p: [0.0; SECTORS], dir: V2::ZERO, y: [0.0; HEADS.len()], shot: 0.0, mine: Vec::new(), live: Vec::new(), stats: None }
             .with_live()
     }
 
@@ -210,6 +221,7 @@ impl RadarBot {
         a[..GLOBALS.len()].copy_from_slice(&self.x[gi..]);
         a[GLOBALS.len()] = most(2);
         a[GLOBALS.len() + 1] = most(1);
+        a[GLOBALS.len() + 2] = self.shot;
         for (k, y) in self.y.iter_mut().enumerate() {
             let o = HEAD + k * (NA + 1);
             let v = g[o + NA] + a.iter().enumerate().map(|(i, ai)| g[o + i] * ai).sum::<f32>();
@@ -242,14 +254,36 @@ impl Agent for RadarBot {
                 x[i] = v;
             }
         };
+        self.mine.clear();
+        self.mine.extend(o.my_cells().map(|b| (b.pos, b.radius, b.mass)));
+        let mine = &self.mine;
+        // How far my cells (their edges) reach from my center.
+        let spread = mine.iter().fold(0.0f32, |a, &(p, r, _)| a.max((p - c).len() + r));
+        // The worst threat to any of my cells it can eat, measured from that cell.
         let threat_of = |pos: V2, mass: f32, radius: f32| -> Option<f32> {
             if mass < cfg.eat_ratio * small {
                 return None;
             }
-            let reach = if mass * 0.5 >= cfg.eat_ratio * small { split_reach(cfg, mass) } else { radius };
-            let range = reach + big.1 + 400.0;
-            let dist = (pos - c).len();
-            (dist < range).then(|| (1.0 - dist / range) * (mass / small / 2.0).min(1.0).max(0.5))
+            let jump = split_reach(cfg, mass);
+            // Out of range of all my cells at once (the usual case): skip them.
+            let reach = jump.max(radius) + spread + 400.0;
+            if (pos - c).len2() >= reach * reach {
+                return None;
+            }
+            let mut worst: Option<f32> = None;
+            for &(p, r, m) in mine {
+                if mass < cfg.eat_ratio * m {
+                    continue;
+                }
+                let reach = if mass * 0.5 >= cfg.eat_ratio * m { jump } else { radius };
+                let range = reach + r + 400.0;
+                let d2 = (pos - p).len2();
+                if d2 < range * range {
+                    let t = (1.0 - d2.sqrt() / range) * (mass / m / 2.0).clamp(0.5, 1.0);
+                    worst = Some(worst.map_or(t, |w: f32| w.max(t)));
+                }
+            }
+            worst
         };
         for b in &self.per.seen {
             let d = b.pos - c;
@@ -257,8 +291,10 @@ impl Agent for RadarBot {
                 Kind::Cell => {
                     if let Some(t) = threat_of(b.pos, b.mass, b.radius) {
                         put_max(&mut x, d, 1, t);
-                    } else if big.2 >= cfg.eat_ratio * b.mass {
-                        let v = (b.mass / big.2 * 4.0).min(1.0) * (1.0 - d.len() / view).max(0.0);
+                    }
+                    if big.2 >= cfg.eat_ratio * b.mass {
+                        // Measured from my biggest cell, the one that can eat it.
+                        let v = (b.mass / big.2 * 4.0).min(1.0) * (1.0 - (b.pos - big.0).len() / view).max(0.0);
                         put_max(&mut x, d, 2, v);
                     }
                 }
@@ -298,6 +334,8 @@ impl Agent for RadarBot {
         x[gi + 1] = s.n_cells as f32 / cfg.max_cells as f32;
         x[gi + 2] = o.my_merge_progress();
         self.x = x;
+        let target = crate::senses::split_target(o, &s, &self.per.seen);
+        self.shot = target.is_some() as u8 as f32;
         self.decide();
         // The blend can cancel out (equal pulls from opposite sides): then
         // follow the strongest direction.
@@ -308,7 +346,11 @@ impl Agent for RadarBot {
         } else {
             self.dir.norm_or(V2::ZERO)
         };
-        Action::toward(c + dir * 600.0).with_split(self.y[0] > 0.0)
+        // A split goes for the best prey, not along the blended move.
+        match target {
+            Some(p) if self.y[0] > 0.0 => Action::toward(p).with_split(true),
+            _ => Action::toward(c + dir * 600.0).with_split(self.y[0] > 0.0),
+        }
     }
 
     fn inspect(&self) -> Option<String> {
@@ -326,8 +368,10 @@ impl Agent for RadarBot {
         j.push_str(&names(&feature_names()));
         j.push_str("],\"heads\":[\"split\"],\"headInputs\":[");
         j.push_str(&names(&head_input_names()));
+        // x: the sensed values, then "split shot" (the split unit's last input).
         j.push_str("],\"x\":[");
         list(&mut j, &self.x);
+        let _ = write!(j, ",{:.3}", self.shot);
         j.push_str("],\"h\":[");
         list(&mut j, &self.h.concat());
         j.push_str("],\"score\":[");

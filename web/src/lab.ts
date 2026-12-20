@@ -21,7 +21,7 @@ export interface LabHooks {
 
 /** The project's repository: where "propose" opens a pull request. */
 const REPO = 'vonox7/agarium';
-const BUILTIN = ['hunter', 'farmer', 'coward', 'neural', 'radar'];
+const BUILTIN = ['hunter', 'farmer', 'coward', 'tracker', 'neural', 'radar'];
 const PARTS = ['Time alive', 'Leaderboard place', 'Size'];
 const PART_TIPS = [
   '**Time alive**\nShare of the game until the bot is first eaten.\nBots under test never respawn: dying is final, and every part counts 0 from then on.',
@@ -262,14 +262,14 @@ function renderFrom(): void {
 }
 
 function kindOf(name: string): string {
-  return BUILTIN.includes(name) ? (name === 'neural' || name === 'radar' ? name : 'field') : (strategies().find((m) => m.name === name)?.kind ?? 'field');
+  return BUILTIN.includes(name) ? (name === 'neural' || name === 'radar' || name === 'tracker' ? name : 'field') : (strategies().find((m) => m.name === name)?.kind ?? 'field');
 }
 
 function settingsText(): string {
   return [
     `from = ${prefs.from}`,
     // Nets have ~100+ weights: more pairs for a usable direction estimate.
-    `pairs = ${kindOf(prefs.from) === 'field' ? PAIRS : PAIRS * 2}`,
+    `pairs = ${kindOf(prefs.from) === 'field' || kindOf(prefs.from) === 'tracker' ? PAIRS : PAIRS * 2}`,
     `games = ${Math.max(4, Math.min(12, prefs.workers))}`,
     `minutes = ${MINUTES}`,
     `gens = 0`,
@@ -758,7 +758,7 @@ function drawNet(c: HTMLCanvasElement): void {
 // generation plays apply before the next one.
 
 /** Weights per hidden unit (in, bias, out). */
-const unitGenes = (): number => (state?.kind === 'radar' ? 15 + 1 + 1 : 16 + 1 + 6);
+const unitGenes = (): number => (state?.kind === 'radar' ? 15 + 1 + 1 : 17 + 1 + 8);
 
 function renderUnits(): void {
   const el = $('#labUnits');

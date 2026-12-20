@@ -398,7 +398,7 @@ fn cosine(a: &[f32], b: &[f32]) -> f64 {
     let dot: f64 = a.iter().zip(b).map(|(x, y)| *x as f64 * *y as f64).sum();
     let na: f64 = a.iter().map(|x| (*x as f64).powi(2)).sum::<f64>().sqrt();
     let nb: f64 = b.iter().map(|x| (*x as f64).powi(2)).sum::<f64>().sqrt();
-    if na * nb > 0.0 { dot / (na * nb) } else { f64::NAN }
+    if na * nb > 0.0 { (dot / (na * nb)).clamp(-1.0, 1.0) } else { f64::NAN }
 }
 
 const B1: f32 = 0.9;
@@ -558,12 +558,23 @@ impl Trainer {
         let w = self.s.weights;
         let trials: Vec<usize> = (1..n).collect();
         // Centered ranks of the trial changes (index 1..n): -0.5 (worst) .. +0.5 (best).
+        // Ties share their average rank (many candidates are alive the whole
+        // game: by order, +e would always rank below its -e twin).
         let centered = |v: &dyn Fn(usize) -> f64| {
             let mut order = trials.clone();
             order.sort_by(|&a, &b| v(a).total_cmp(&v(b)));
             let mut r = vec![0.0f32; n];
-            for (k, &i) in order.iter().enumerate() {
-                r[i] = k as f32 / (trials.len() - 1).max(1) as f32 - 0.5;
+            let top = (trials.len() - 1).max(1) as f32;
+            let mut k = 0;
+            while k < order.len() {
+                let mut e = k;
+                while e + 1 < order.len() && v(order[e + 1]) == v(order[k]) {
+                    e += 1;
+                }
+                for &i in &order[k..=e] {
+                    r[i] = (k + e) as f32 / 2.0 / top - 0.5;
+                }
+                k = e + 1;
             }
             r
         };
@@ -1160,6 +1171,15 @@ pub fn compare_to_text(r: &[(String, u32, Score)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Candidates that score the same give no direction (ties share a rank).
+    #[test]
+    fn tied_scores_give_no_direction() {
+        let t = Trainer::new(Settings::parse("from = hunter\npairs = 4").unwrap()).unwrap();
+        let same = Score { rel: [1.0, 0.5, 0.5], raw: [1.0, 0.1, 0.1] };
+        let game = vec![same; t.s.pop + 1];
+        assert!(t.direction(&[&game, &game]).iter().all(|&g| g == 0.0));
+    }
 
     /// `random = 1`: a random start inside the gene ranges, the strategy kept
     /// as the reference, and both survive saving and loading the run.

@@ -288,7 +288,9 @@ fn training_measures_agreement() {
             t.submit(k, s).unwrap();
         }
     }
-    assert!(t.history.iter().all(|h| h.agree.is_finite() && (-1.0..=1.0).contains(&h.agree)));
+    // NaN = a half gave no direction at all (its candidates all tied).
+    assert!(t.history.iter().all(|h| h.agree.is_nan() || (-1.0..=1.0).contains(&h.agree)), "{:?}", t.history.iter().map(|h| h.agree).collect::<Vec<_>>());
+    assert!(t.history.iter().filter(|h| h.agree.is_finite()).count() >= 3, "{:?}", t.history.iter().map(|h| h.agree).collect::<Vec<_>>());
     let sig: Vec<f32> = t.history.iter().map(|h| h.sigma).collect();
     assert!(sig.iter().all(|&s| s == 0.01), "{sig:?}");
     assert_eq!(t.job(0, 0).unwrap().to_text(), job0, "generation 0 replays with its own trial size");

@@ -13,7 +13,7 @@ export const worldTips: TipBox[] = [];
 //    gives it right now, and the direction they add up to
 
 type RGB = [number, number, number];
-const TERM_COLORS: Record<string, string> = { food: '#96c8ff', prey: '#ffd24f', danger: '#ff5e7a', memory: '#ff9fb0', virus: '#55e37a', wall: '#8f7bff', hide: '#4fd1ff' };
+const TERM_COLORS: Record<string, string> = { food: '#96c8ff', prey: '#ffd24f', danger: '#ff5e7a', memory: '#ff9fb0', virus: '#55e37a', wall: '#8f7bff', hide: '#4fd1ff', sidestep: '#ffa94d' };
 
 function esc(t: string): string { return t.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'); }
 function rgba(c: RGB, a: number): string { return `rgba(${c[0]},${c[1]},${c[2]},${a})`; }
@@ -76,7 +76,7 @@ export function drawBrain(panel: HTMLElement, getData: () => Brain | null): void
       const name = d.type === 'radar' ? 'Radar net' : 'Neural net';
       const how = d.type === 'radar'
         ? '\n\n**Left:** what the direction it picked looks like\n**Middle:** the 6 shared neurons; the ring around each = its activation in all 8 directions\n**Right:** direction shares, split'
-        : '\n\n**Compass:** each arrow ({food}, {danger}, {prey}, {virus}, {wall}) scaled by how much it counts right now; white = where it goes\n**Left:** what it senses (none of it depends on direction)\n**Middle:** 6 hidden neurons\n**Right:** the gain of each arrow, and split';
+        : '\n\n**Compass:** each arrow ({food}, {danger}, {prey}, {virus}, {wall}, {hide}, {sidestep}) scaled by how much it counts right now; white = where it goes\n**Left:** what it senses (none of it depends on direction)\n**Middle:** 6 hidden neurons\n**Right:** the gain of each arrow, and split';
       title.innerHTML = `<span class="tt" data-tip="${esc(explain(d.type === 'radar' ? 'radar' : 'neural')! + how + '\n\nLines: {+} cyan · {-} orange, thickness = signal flowing now (weight × input)\nHover a node to see what goes in and out; click to pin it.')}">${name}</span>`;
     }
     const focus = livePin ?? liveHover;

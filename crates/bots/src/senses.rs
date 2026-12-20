@@ -1,15 +1,17 @@
 //! Perception shared by all built-in bots: what is on screen right now.
 //!
 //! Fairness: a bot sees exactly its viewport, like a human player. It knows
-//! where a map edge is only while that edge is on screen, and it does not
-//! remember anything between thinks.
+//! where a map edge is only while that edge is on screen. It remembers
+//! nothing between thinks, except (with [`Perception::tracking`]) where the
+//! cells it saw were at its last think, to tell how they move: a human sees
+//! motion too.
 //!
 //! Speed: every think reads the view once. Bodies are copied into
 //! [`Perception::seen`] (for strategies that want more than the summed
 //! senses), and pellets are read through
 //! [`sim::Observation::for_each_food_lump`], which groups far-away food.
 
-use sim::{Kind, Observation, V2, split_reach};
+use sim::{Body, Kind, Observation, V2, split_reach};
 
 
 /// Food is read in the middle of the view only: this share of its width and
@@ -47,6 +49,12 @@ pub struct Seen {
     pub radius: f32,
     pub mass: f32,
     pub kind: Kind,
+    pub owner: u32,
+    /// How fast it moves (units per second), from where it was at the last
+    /// think. Zero unless made with [`Perception::tracking`], for anything
+    /// but cells, and for cells not seen at the last think (or that just
+    /// split, shot forward or appeared).
+    pub vel: V2,
 }
 
 /// Everything a bot "feels" this think, as steering vectors.
@@ -96,8 +104,12 @@ pub struct Perception {
     need: Need,
     cells: Vec<(V2, f32, f32)>,
     thinks: u32,
-    /// Last food read: (sum vector, count).
-    food_last: (V2, f32),
+    /// Food of the last read (every 2nd think): the lumps near me (position,
+    /// pellets), measured again from where I am now on the next think, and
+    /// the far ones already summed (food vector, pellets, sectors), which a
+    /// move of a few hundred units barely changes.
+    lumps: Vec<(V2, f32)>,
+    far: (V2, f32, [f32; SECTORS]),
     /// Edible cells (pos, mass, distance from my center).
     edible: Vec<(V2, f32, f32)>,
     /// The edible cells binned into squares of the cluster reach (counting
@@ -105,6 +117,16 @@ pub struct Perception {
     bin_of: Vec<u32>,
     start: Vec<u32>,
     order: Vec<u32>,
+    /// Cells seen at the last think (owner, pos, mass), sorted by owner, and
+    /// that think's tick. Only kept with [`Need::motion`].
+    prev: Vec<(u32, V2, f32)>,
+    prev_tick: Option<u32>,
+    /// Seconds ahead to judge threats and prey at (where they will be if they
+    /// keep moving), and how much more a threat counts while it comes closer
+    /// (less while it moves away). See [`Perception::tracking`].
+    threat_ahead: f32,
+    prey_ahead: f32,
+    approach: f32,
 }
 
 /// Which senses a bot reads; the rest are not computed (they stay zero).
@@ -116,6 +138,9 @@ struct Need {
     prey: bool,
     /// food_sectors.
     sectors: bool,
+    /// Velocities of the cells in view (see [`Seen::vel`]), used to judge
+    /// threats and prey where they will be.
+    motion: bool,
 }
 
 impl Perception {
@@ -125,18 +150,29 @@ impl Perception {
 
     /// Every sense in [`Senses`] (the field bot).
     pub fn new() -> Self {
-        Perception::with(Need { steering: true, prey: true, sectors: false })
+        Perception::with(Need { steering: true, prey: true, sectors: false, motion: false })
     }
 
-    /// The steering vectors, without the prey cluster search (the neural bot).
+    /// Every sense, plus motion: each cell in view gets a velocity from where
+    /// it was at the last think. Threats are judged where they will be
+    /// `threat_ahead` seconds from now if they keep going, prey where it will
+    /// be `prey_ahead` seconds from now, and a threat's push is scaled by
+    /// `1 + approach * closing` (closing: its speed toward me as a share of
+    /// its top speed, -1..1; never below 1/4). With all 0 it senses exactly
+    /// like [`Perception::new`].
+    pub fn tracking(threat_ahead: f32, prey_ahead: f32, approach: f32) -> Self {
+        Perception { threat_ahead, prey_ahead, approach, ..Perception::with(Need { steering: true, prey: true, sectors: false, motion: true }) }
+    }
+
+    /// The steering vectors, without the prey cluster search.
     pub fn steering() -> Self {
-        Perception::with(Need { steering: true, prey: false, sectors: false })
+        Perception::with(Need { steering: true, prey: false, sectors: false, motion: false })
     }
 
     /// Only my cells, food, walls, [`Perception::seen`] and
     /// [`Perception::food_sectors`] (the radar, which reads the bodies itself).
     pub fn radar() -> Self {
-        Perception::with(Need { steering: false, prey: false, sectors: true })
+        Perception::with(Need { steering: false, prey: false, sectors: true, motion: false })
     }
 
     pub fn sense(&mut self, o: &Observation, threat_margin: f32, wall_margin: f32) -> Senses {
@@ -153,9 +189,6 @@ impl Perception {
         // half the thinking bots read food (no heavy and light ticks).
         self.thinks += 1;
         let fresh = (self.thinks + (o.me.wrapping_mul(0x9E37_79B9) >> 31)) % 2 == 1;
-        if fresh {
-            self.food_sectors = [0.0; SECTORS];
-        }
         let center = o.my_center();
         let mut s = Senses { center, ..Default::default() };
         if self.cells.is_empty() {
@@ -168,31 +201,40 @@ impl Perception {
         s.mass = o.my_mass();
         let big = s.big;
 
-        // Food: one pass over the middle of the view, far pellets in lumps.
-        let mut food = V2::ZERO;
-        let mut food_n = 0.0f32;
+        // Food: one pass over the middle of the view, far pellets in lumps,
+        // every 2nd think. The pellets near me are kept and measured again
+        // from where I am at the next think (a small cell moves ~150 units in
+        // between, and the nearest pellets count most); far ones are summed
+        // once.
         let near = big.1 + 150.0;
         let inv_near2 = 1.0 / (near * near);
-        let sectors = &mut self.food_sectors;
-        if !fresh {
-            (food, food_n) = self.food_last;
-        } else if self.need.sectors {
+        let sectors_on = self.need.sectors;
+        let add = |d: V2, n: f32, food: &mut V2, food_n: &mut f32, sec: &mut [f32; SECTORS]| {
+            let d2 = d.len2();
+            *food += d * (n / d2.max(400.0));
+            *food_n += n;
+            if sectors_on {
+                sec[sector_of(d)] += n / (1.0 + d2 * inv_near2);
+            }
+        };
+        if fresh {
+            let (lumps, far) = (&mut self.lumps, &mut self.far);
+            lumps.clear();
+            *far = (V2::ZERO, 0.0, [0.0; SECTORS]);
+            let far2 = (3.0 * near).powi(2);
             o.for_each_food_lump(FOOD_VIEW, |pos, n| {
                 let d = pos - center;
-                let d2 = d.len2();
-                food += d * (n / d2.max(400.0));
-                food_n += n;
-                sectors[sector_of(d)] += n / (1.0 + d2 * inv_near2);
-            });
-        } else {
-            o.for_each_food_lump(FOOD_VIEW, |pos, n| {
-                let d = pos - center;
-                food += d * (n / d.len2().max(400.0));
-                food_n += n;
+                if d.len2() > far2 {
+                    add(d, n, &mut far.0, &mut far.1, &mut far.2);
+                } else {
+                    lumps.push((pos, n));
+                }
             });
         }
-        if fresh {
-            self.food_last = (food, food_n);
+        let (mut food, mut food_n) = (self.far.0, self.far.1);
+        self.food_sectors = self.far.2;
+        for &(pos, n) in &self.lumps {
+            add(pos - center, n, &mut food, &mut food_n, &mut self.food_sectors);
         }
 
         let nearest = |p: V2| *cells.iter().min_by(|a, c| (a.0 - p).len2().total_cmp(&(c.0 - p).len2())).unwrap();
@@ -221,23 +263,49 @@ impl Perception {
         let (seen, edible) = (&mut self.seen, &mut self.edible);
         let mut nearest_virus: Option<(f32, V2)> = None;
         let (steering, prey) = (self.need.steering, self.need.prey);
+        // Motion: matched against the cells of the last think, if it was
+        // recent (a bot just back from being eaten starts over).
+        let tick = o.tick();
+        let since = self.prev_tick.map(|t| tick.wrapping_sub(t));
+        let track = self.need.motion && since.is_some_and(|d| (1..=12).contains(&d));
+        let secs = since.unwrap_or(1) as f32 * cfg.dt();
+        let (prev, threat_ahead, prey_ahead, approach) = (&self.prev, self.threat_ahead, self.prey_ahead, self.approach);
         o.for_each_body(|b| {
-            seen.push(Seen { pos: b.pos, radius: b.radius, mass: b.mass, kind: b.kind });
-            if !steering && b.kind != Kind::Ejected {
+            let vel = if track && b.kind == Kind::Cell { velocity(prev, b, secs, o.speed(b.radius)) } else { V2::ZERO };
+            seen.push(Seen { pos: b.pos, radius: b.radius, mass: b.mass, kind: b.kind, owner: b.owner, vel });
+            if !steering && !prey && b.kind != Kind::Ejected {
                 return;
             }
             let to = b.pos - center;
             let dc = to.len().max(1.0);
             match b.kind {
                 Kind::Cell => {
-                    if let Some(v) = threat(b.pos, b.mass, b.radius) {
-                        s.danger += v;
+                    // A threat counts where it is or where it is heading,
+                    // whichever is worse: cells have no inertia, so one
+                    // moving away can turn back at once.
+                    let ahead = if threat_ahead != 0.0 { threat(b.pos + vel * threat_ahead, b.mass, b.radius) } else { None };
+                    let here = threat(b.pos, b.mass, b.radius);
+                    let worst = match (here, ahead) {
+                        (Some(h), Some(a)) => Some(if a.len2() > h.len2() { a } else { h }),
+                        (h, a) => h.or(a),
+                    };
+                    if let Some(v) = worst {
+                        if approach != 0.0 && vel != V2::ZERO {
+                            // v points from the threat to me: moving along it = coming closer.
+                            let closing = (vel.dot(v.norm_or(V2::ZERO)) / o.speed(b.radius).max(1.0)).clamp(-1.0, 1.0);
+                            s.danger += v * (1.0 + approach * closing).max(0.25);
+                        } else {
+                            s.danger += v;
+                        }
                         s.threatened = true;
                     } else if big.2 >= ratio * b.mass {
+                        let pos = b.pos + vel * prey_ahead;
+                        let to = pos - center;
+                        let dc = to.len().max(1.0);
                         let t = (1.0 - dc / view).max(0.0);
                         s.prey_field += to * ((b.mass / big.2 * 4.0).min(1.0) * t * t / dc);
                         if prey {
-                            edible.push((b.pos, b.mass, dc));
+                            edible.push((pos, b.mass, dc));
                         }
                     }
                 }
@@ -247,7 +315,7 @@ impl Perception {
                         food_n += 3.0;
                     }
                 }
-                Kind::Virus => {
+                Kind::Virus if steering => {
                     if nearest_virus.is_none_or(|v| dc < v.0) {
                         nearest_virus = Some((dc, b.pos));
                     }
@@ -261,8 +329,15 @@ impl Perception {
                         }
                     }
                 }
+                Kind::Virus => {}
             }
         });
+        if self.need.motion {
+            self.prev.clear();
+            self.prev.extend(self.seen.iter().filter(|b| b.kind == Kind::Cell).map(|b| (b.owner, b.pos, b.mass)));
+            self.prev.sort_by_key(|p| p.0);
+            self.prev_tick = Some(tick);
+        }
 
         s.food = food.norm_or(V2::ZERO) * (food_n / 30.0).min(1.0);
         // Best prey: most edible mass per distance, counting the whole cluster
@@ -298,6 +373,58 @@ impl Perception {
         );
         s
     }
+}
+
+/// Where a split now would land on prey, for the nets (cheaper than the
+/// field bot's cluster search): the biggest cell that a split half of my
+/// biggest cell can eat, within 85% of its jump and beyond half its radius,
+/// measured from that cell. None when there is none or I cannot split.
+pub fn split_target(o: &Observation, s: &Senses, seen: &[Seen]) -> Option<V2> {
+    let cfg = o.cfg();
+    let (bp, br, bm) = s.big;
+    if s.n_cells == 0 || bm < cfg.min_split_mass || s.n_cells >= cfg.max_cells as usize {
+        return None;
+    }
+    let reach2 = (split_reach(cfg, bm) * 0.85).powi(2);
+    let near2 = (br * 0.5).powi(2);
+    let mut best: Option<(f32, V2)> = None;
+    for b in seen {
+        if b.kind != Kind::Cell || bm * 0.5 < cfg.eat_ratio * b.mass {
+            continue;
+        }
+        let d2 = (b.pos - bp).len2();
+        if d2 < reach2 && d2 > near2 && best.is_none_or(|x| b.mass > x.0) {
+            best = Some((b.mass, b.pos));
+        }
+    }
+    best.map(|x| x.1)
+}
+
+/// Velocity of cell `b` (units per second) from the cells seen `secs` ago
+/// (owner, pos, mass; sorted by owner): the nearest one of the same player
+/// with a similar mass (a cell grows or halves between thinks, not more).
+/// Zero when none is near enough to have got here at the cell's own top
+/// speed: a cell that just split or shot forward (a jump that soon stops,
+/// not a motion to extrapolate) or one that just came into view.
+fn velocity(prev: &[(u32, V2, f32)], b: &Body, secs: f32, top_speed: f32) -> V2 {
+    let lo = prev.partition_point(|p| p.0 < b.owner);
+    let mut best: Option<(f32, V2)> = None;
+    for p in prev[lo..].iter().take_while(|p| p.0 == b.owner) {
+        let r = b.mass / p.2.max(1e-3);
+        if !(0.4..=2.5).contains(&r) {
+            continue;
+        }
+        let d2 = (b.pos - p.1).len2();
+        if best.is_none_or(|x| d2 < x.0) {
+            best = Some((d2, p.1));
+        }
+    }
+    let Some((d2, was)) = best else { return V2::ZERO };
+    let lim = top_speed * secs * 1.5 + 20.0;
+    if d2 > lim * lim || secs <= 0.0 {
+        return V2::ZERO;
+    }
+    (b.pos - was) * (1.0 / secs)
 }
 
 /// The best prey among `edible` (pos, mass, distance): highest cluster mass

@@ -171,6 +171,7 @@ fn strategy_color(s: &str) -> u32 {
         "hunter" => rgb(0xf0525c),
         "farmer" | "glutton" => rgb(0xf08a34),
         "coward" => rgb(0x3e9cf0),
+        "tracker" => rgb(0xc9925a),
         "neural" => rgb(0xa66cf5),
         "radar" => rgb(0xe8559e),
         "field" => rgb(0x2fbfae),

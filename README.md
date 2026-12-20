@@ -52,14 +52,19 @@ and the report. `cargo test` checks that recorded games replay exactly.
 
 ## AI
 
-Agents see exactly a human-sized viewport (`Observation`) and remember nothing between thinks: a map edge
-counts only while it is on screen. `bots::senses::Perception` reads the view once per think (bodies copied
-into a list; food read in the middle half of the view, far-away food in lumps of a grid bucket or block at its
-centroid, refreshed every 2nd think) and computes only the senses the bot uses.
+Agents see exactly a human-sized viewport (`Observation`) and remember nothing between thinks (except the
+`tracker`, see below): a map edge counts only while it is on screen. `bots::senses::Perception` reads the view
+once per think (bodies copied into a list; food read in the middle half of the view, far-away food in lumps of a
+grid bucket or block at its centroid, read every 2nd think; the pellets near the bot are measured again from
+where it is on the think in between) and computes only the senses the bot uses.
+
+A bot's split waits until its cursor points where it aimed (`MouseModel`). Each think replaces that wish: a
+split still waiting is dropped when the next think no longer wants it (before, ~10% of all bot splits went off
+after the bot had stopped wanting them, some while fleeing).
 
 Two separate ideas:
 
-* An **algorithm** (`kind` in code) is the code that decides: `field`, `neural`, `radar`, `random`.
+* An **algorithm** (`kind` in code) is the code that decides: `field`, `tracker`, `neural`, `radar`, `random`.
   Each has a named gene list.
 * A **strategy** is one set of weights (a genome) for an algorithm. The `field` algorithm ships with three
   hand-made strategies; the nets ship with default weights. Gene overrides (`coward{threat=20}`) and
@@ -68,8 +73,9 @@ Two separate ideas:
 | algorithm | built-in strategies | idea |
 |---|---|---|
 | `field` | `hunter` (chases prey, splits onto it), `farmer` (eats food, avoids fights), `coward` (flees, hides under viruses) | weighted steering field: food, prey, threat, virus, wall, hide, split-kill |
-| `neural` | default weights | arrow-gain net: steers along the field bot's five arrows (food, danger, edible cells, viruses, walls), each times a gain from a tiny MLP 16 → 6 → 5 gains + split. Its inputs don't depend on direction (arrow lengths, how danger lines up with prey/food/walls, size, merge readiness, threat/prey in split reach and their size, raw danger, cells), so it behaves the same whichever way it faces; no hand-made split check (144 weights) |
-| `radar` | default weights | Egocentric radar (8 directions × {food, threat, prey, obstacle} + size, cells, merge ready); one shared net (15 → 6 → 1) scores each direction from what is ahead, beside and behind it, and the bot steers along the softmax blend; linear split unit, no hand-made split check (108 weights) |
+| `tracker` | `tracker` (the hunter's weights + motion; not in the default mix) | the field bot plus **motion**: it remembers where the cells it saw were at its last think, so every cell in view has a velocity. Threats count where they are or where they will be in `threat_ahead` seconds, whichever is worse; prey is chased (and split at) where it will be in `prey_ahead` seconds; a threat pushes `1 + approach × closing` times as hard (closing: its speed toward me, -1..1). With all three at 0 it plays exactly like the hunter |
+| `neural` | default weights | arrow-gain net: steers along seven arrows (food, danger, edible cells, viruses, walls, hide under a virus, sidestep across the danger toward open space), each times a gain from a tiny MLP 17 → 6 → 7 gains + split. Its inputs don't depend on direction (arrow lengths, how danger lines up with prey/food/walls, size, merge readiness, threat/prey in split reach and their size, raw danger, cells, split shot), so it behaves the same whichever way it faces. Splits go for the best prey in split reach (164 weights) |
+| `radar` | default weights | Egocentric radar (8 directions × {food, threat, prey, obstacle} + size, cells, merge ready); one shared net (15 → 6 → 1) scores each direction from what is ahead, beside and behind it, and the bot steers along the softmax blend; linear split unit (globals, most prey, most threat, split shot), splits go for the best prey in split reach (109 weights). Threats are judged against each of its cells; a cell its biggest cell can eat is prey even if it threatens a small piece |
 | `random` | default | baseline |
 
 `glutton` is accepted as an old name for `farmer`.
@@ -90,6 +96,18 @@ bots value the best prey by the edible mass of its whole cluster (a popped playe
 just the one cell. Radar still uses the strongest single prey per direction: summing them cost the tuned radar ~10%
 (its weights were trained on the old input), so that change waits for a retrain.
 
+**Motion** (`tracker`, measured natively: 64 games, 20 of each among 120 default-mix bots, one life): tracker 1.13x ±
+0.08 the hunter in the same games; prediction alone (`approach=0`) 1.22x ± 0.12, approach alone 1.06x ± 0.09.
+Judging threats *only* where they will be was much worse (0.65 vs hunter 0.81 against the average player): cells
+have no inertia, so one moving away can turn back at once. Hence "where it is or will be, whichever is worse", and
+`threat_ahead` 1 s already costs again.
+
+**Split shot** (nets): both nets now get "a split now would land" (`bots::senses::split_target`: the biggest cell a
+split half can eat within 85% of the jump) and always split at that prey, not along their move. Wiring it in by hand
+like the hunter's split check made both nets worse (neural 1.02 vs 1.13, radar-base 1.05 vs 1.13 against the average
+player): with one life, splitting costs more than it gains. So it starts at weight 0 and training decides. Old
+genomes keep every weight (the new inputs and arrows start at 0).
+
 Rosters (custom game): `"200"` (default mix) or `"hunter:40, hunter{prey=6;threat=2}:20, radar:30, random:10"`;
 a bare number in a list adds that many default-mix bots (`"radar:20, radar-base:20, 120"`).
 
@@ -108,6 +126,9 @@ so there is no backpropagation; the gradient is *estimated* from games instead:
   respawn so the map stays full, stop scoring when first eaten. (With respawns, time alive was ~98% for everyone
   and told nothing.)
 * **Update**: both halves of a pair played the very same games, so their difference cancels most of the luck.
+  Ties (many candidates live the whole game) share their average rank; ranked by position, +e used to rank
+  below its -e twin on every tie (75% of radar pairs tie on time alive), a made-up direction that also inflated
+  the agreement between game halves.
   The differences (as ranks) weighted by their directions give the gradient estimate; Adam steps the bot along
   it. Genes are scaled to 0..1 by their ranges. The ranks are taken per score part within each game: the place
   part is extremely heavy-tailed (one game's sd is ~2.3× its mean, vs 0.01 for time alive), so by raw value a

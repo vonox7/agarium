@@ -148,8 +148,14 @@ impl Match {
                     *cur = Cursor::default();
                 }
                 cur.intent = a;
-                cur.split |= a.split;
-                cur.eject |= a.eject;
+                // Each think replaces the wish: a split still waiting for the
+                // aim is dropped when the bot no longer wants it (it may be
+                // fleeing by now), and kept (still waiting) when it does.
+                if !(a.split || a.eject) {
+                    cur.wait = 0;
+                }
+                cur.split = a.split;
+                cur.eject = a.eject;
             }
             self.actions[i] = if self.mouse.enabled {
                 move_cursor(cur, &self.mouse, &self.world, i)

@@ -377,6 +377,7 @@ function bindUi(): void {
   for (const b of document.querySelectorAll<HTMLElement>('#presets [data-algo]')) {
     const a = b.dataset.algo!;
     b.dataset.tip = a === 'field' ? `${algorithmTip('field')}\nEach button adds 20 bots with that strategy.`
+      : a === 'tracker' ? `${algorithmTip('tracker')}\nThe button adds 20 bots. Not in the default mix: add it to compare.`
       : a === 'neural' ? '**Algorithms:** {neural} and {radar}\nTwo small neural nets.\n{radar} runs weights tuned in the **Training lab**; {radar-base} is its hand-made original.'
       : '**Baseline**\n{random}: moves at random. Any real strategy must beat it.';
   }

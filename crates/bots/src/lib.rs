@@ -1,6 +1,6 @@
 //! AI strategies.
 //!
-//! * A **kind** is an algorithm (`field`, `neural`, `radar`, `random`) with
+//! * A **kind** is an algorithm (`field`, `tracker`, `neural`, `radar`, `random`) with
 //!   a list of named genes.
 //! * A **spec** is a kind + label + concrete genome. Presets such as
 //!   `hunter`, `farmer` or `coward` are just field-bot genomes.
@@ -46,9 +46,10 @@ pub fn valid_name(name: &str) -> bool {
         && name != "start"
 }
 
-pub const KINDS: &[&str] = &["field", "neural", "radar", "random"];
+pub const KINDS: &[&str] = &["field", "tracker", "neural", "radar", "random"];
 /// Built-in strategies usable by name in rosters (see also [`presets`]).
-pub const PRESETS: &[&str] = &["hunter", "farmer", "coward", "neural", "radar", "random"];
+/// `tracker` is not in the default mix (yet): add it to a roster to compare.
+pub const PRESETS: &[&str] = &["hunter", "farmer", "coward", "tracker", "neural", "radar", "random"];
 /// Suffix of a tuned built-in's hand-made original: `radar-base`.
 pub const BASE_SUFFIX: &str = "-base";
 
@@ -94,6 +95,7 @@ pub fn default_mix() -> Vec<(String, u32)> {
 pub fn genes(kind: &str) -> Option<Vec<Gene>> {
     Some(match kind {
         "field" => field::genes(),
+        "tracker" => field::tracker_genes(),
         "neural" => neural::genes(),
         "radar" => radar::genes(),
         "random" => random::random_genes(),
@@ -138,6 +140,13 @@ pub fn builtin(name: &str) -> Option<Spec> {
         "farmer" => field("farmer", [1.5, 0.8, 5.0, 350.0, 0.5, 2.0, 200.0, 0.0, 0.0, 1.0, 0.06]),
         "coward" => field("coward", [1.0, 0.3, 10.0, 700.0, 0.4, 2.0, 250.0, 6.0, 0.0, 1.0, 0.06]),
         "field" => Spec { kind: "field".into(), label: "field".into(), genome: defaults("field") },
+        // The hunter's weights, plus motion: compare with `hunter`, or with
+        // `tracker{lookahead=0;approach=0}`, which plays exactly like it.
+        "tracker" => {
+            let mut g = builtin("hunter")?.genome;
+            g.extend_from_slice(&defaults("tracker")[g.len()..]);
+            Spec { kind: "tracker".into(), label: "tracker".into(), genome: g }
+        }
         "neural" => Spec { kind: "neural".into(), label: "neural".into(), genome: neural::default_genome() },
         "radar" => Spec { kind: "radar".into(), label: "radar".into(), genome: radar::default_genome() },
         "random" => Spec { kind: name.into(), label: name.into(), genome: defaults(name) },
@@ -152,9 +161,7 @@ pub fn builtin(name: &str) -> Option<Spec> {
 /// and random genome lists drop their removed last gene.
 pub fn upgrade_genome(kind: &str, g: Vec<f32>) -> Vec<f32> {
     match kind {
-        // Older neural nets (x/y inputs, 105..141 genes) do not map onto the
-        // arrow-gain design: they start over from its hand-wired genome.
-        "neural" if g.len() != neural::N_GENES => neural::default_genome(),
+        "neural" => upgrade_neural(g),
         "radar" => upgrade_radar(g),
         // Field: "memory" (4) and "forget_secs" (12) were removed, and before
         // that the last gene ("virus_shot", 13).
@@ -171,22 +178,64 @@ pub fn upgrade_genome(kind: &str, g: Vec<f32>) -> Vec<f32> {
 /// Genes of bots that are gone: genome files that still name them load fine.
 pub const REMOVED_GENES: &[&str] = &["virus_shot", "eject_prob", "memory", "forget_secs"];
 
+/// Neural genomes: the current shape is kept. The arrow-gain net before the
+/// "split shot" input and the hide and sidestep arrows (144 genes) gets zero
+/// weights for them: the same gains, and the same split decisions (now aimed
+/// at the prey). Older nets (x/y inputs, 105..141 genes) do not map onto the
+/// arrow-gain design and start over from its hand-wired genome.
+fn upgrade_neural(g: Vec<f32>) -> Vec<f32> {
+    use neural::{B1, B2, N_GENES, NH, NI, SPLIT, W2};
+    const OLD_NI: usize = 16;
+    const OLD_NO: usize = 6;
+    const OLD: usize = NH * OLD_NI + NH + OLD_NO * NH + OLD_NO;
+    match g.len() {
+        N_GENES => g,
+        OLD => {
+            let mut out = vec![0.0f32; N_GENES];
+            for h in 0..NH {
+                out[h * NI..h * NI + OLD_NI].copy_from_slice(&g[h * OLD_NI..(h + 1) * OLD_NI]);
+            }
+            let (ob1, ow2) = (NH * OLD_NI, NH * OLD_NI + NH);
+            let ob2 = ow2 + OLD_NO * NH;
+            out[B1..B1 + NH].copy_from_slice(&g[ob1..ob1 + NH]);
+            // Old outputs: 5 gains, then split.
+            for o in 0..OLD_NO {
+                let to = if o == OLD_NO - 1 { SPLIT } else { o };
+                out[W2 + to * NH..W2 + (to + 1) * NH].copy_from_slice(&g[ow2 + o * NH..ow2 + (o + 1) * NH]);
+                out[B2 + to] = g[ob2 + o];
+            }
+            out
+        }
+        _ => neural::default_genome(),
+    }
+}
+
 /// Radar genomes: the current shape is kept. Older shapes, newest first:
+/// * before the "split shot" input of the split unit (108 genes): it gets a
+///   zero weight (the same split decisions, now aimed at the prey).
 /// * with the "eject" unit (114 genes): that unit is dropped.
 /// * with the "split shot" global (16 features, 6 head inputs, 122 genes):
 ///   that input's weights are dropped; the old split unit was only ever used
-///   behind the split check, so it is reset to the default (off).
+///   behind the split check, so it is reset to the default.
 /// * anything older (the x/y design) does not map onto the direction scorer
 ///   and starts over.
 fn upgrade_radar(g: Vec<f32>) -> Vec<f32> {
     use radar::{HEAD, N_GENES, NA, NF, NH};
-    const WITH_EJECT: usize = N_GENES + NA + 1;
+    // Before "split shot" went into the split unit: NA - 1 inputs + bias.
+    const NO_SHOT: usize = HEAD + NA;
+    const WITH_EJECT: usize = NO_SHOT + NA;
     const OLD_NF: usize = NF + 1;
-    const OLD_NA: usize = NA + 1;
+    const OLD_NA: usize = NA;
     const SHOT: usize = 13; // feature index of "split shot" (after 12 channel features + size)
     match g.len() {
         N_GENES => g,
-        WITH_EJECT => g[..N_GENES].to_vec(),
+        NO_SHOT => {
+            let mut out = g[..HEAD + NA - 1].to_vec();
+            out.push(0.0);
+            out.push(g[NO_SHOT - 1]);
+            out
+        }
+        WITH_EJECT => upgrade_radar(g[..NO_SHOT].to_vec()),
         n if n == NH * OLD_NF + 2 * NH + 2 * (OLD_NA + 1) => {
             let mut out = Vec::with_capacity(N_GENES);
             for h in 0..NH {
@@ -194,7 +243,7 @@ fn upgrade_radar(g: Vec<f32>) -> Vec<f32> {
             }
             let b1 = NH * OLD_NF;
             out.extend_from_slice(&g[b1..b1 + 2 * NH]);
-            out.extend_from_slice(&radar::default_genome()[HEAD..HEAD + NA + 1]);
+            out.extend_from_slice(&radar::default_genome()[HEAD..]);
             debug_assert_eq!(out.len(), N_GENES);
             out
         }
@@ -206,6 +255,7 @@ fn upgrade_radar(g: Vec<f32>) -> Vec<f32> {
 pub fn make_agent(spec: &Spec, seed: u64) -> Option<Box<dyn Agent>> {
     Some(match spec.kind.as_str() {
         "field" => Box::new(FieldBot::new(&spec.genome, seed)),
+        "tracker" => Box::new(FieldBot::tracker(&spec.genome, seed)),
         "neural" => Box::new(NeuralBot::new(&upgrade_genome("neural", spec.genome.clone()))),
         "radar" => Box::new(RadarBot::new(&upgrade_genome("radar", spec.genome.clone()))),
         "random" => Box::new(RandomBot::new(&spec.genome, seed)),
@@ -317,37 +367,51 @@ mod upgrade_tests {
     /// direction scorer.
     #[test]
     fn old_radar_genome_drops_split_shot() {
-        use radar::{HEAD, NA, NF, NH};
-        let new: Vec<f32> = (0..HEAD + 2 * (NA + 1)).map(|i| i as f32 + 1.0).collect();
-        // Build the old shape by inserting a -1 for "split shot" everywhere.
-        let mut old = Vec::new();
-        for h in 0..NH {
-            let row = &new[h * NF..(h + 1) * NF];
-            old.extend_from_slice(&row[..13]);
-            old.push(-1.0);
-            old.extend_from_slice(&row[13..]);
-        }
-        old.extend_from_slice(&new[NH * NF..HEAD]);
-        for k in 0..2 {
-            let u = &new[HEAD + k * (NA + 1)..HEAD + (k + 1) * (NA + 1)];
-            old.push(u[0]);
-            old.push(-1.0);
-            old.extend_from_slice(&u[1..]);
-        }
-        assert_eq!(old.len(), 122);
-        let up = upgrade_genome("radar", old);
-        let d = radar::default_genome();
+        use radar::{HEAD, NF, NH};
+        // 6 rows of 16 features (the 14th was "split shot"), b1, w2, two heads of 6 inputs + bias.
+        let old: Vec<f32> = (0..122).map(|i| i as f32 + 1.0).collect();
+        let up = upgrade_genome("radar", old.clone());
         assert_eq!(up.len(), radar::N_GENES);
-        assert_eq!(&up[..HEAD], &new[..HEAD]);
-        assert_eq!(&up[HEAD..], &d[HEAD..]);
+        for h in 0..NH {
+            let row: Vec<f32> = old[h * 16..(h + 1) * 16].iter().enumerate().filter(|(i, _)| *i != 13).map(|(_, v)| *v).collect();
+            assert_eq!(&up[h * NF..(h + 1) * NF], &row[..]);
+        }
+        assert_eq!(&up[NH * NF..HEAD], &old[96..108]);
+        assert_eq!(&up[HEAD..], &radar::default_genome()[HEAD..]);
     }
 
-    /// A radar genome with the eject unit keeps everything else.
+    /// Radar genomes from before "split shot" went into the split unit (108
+    /// genes, or 114 with the eject unit) keep every weight; the new one is 0.
     #[test]
-    fn old_radar_genome_drops_eject() {
-        let old: Vec<f32> = (0..radar::N_GENES + radar::NA + 1).map(|i| i as f32).collect();
-        assert_eq!(old.len(), 114);
-        assert_eq!(upgrade_genome("radar", old.clone()), old[..radar::N_GENES].to_vec());
+    fn old_radar_genome_gets_split_shot() {
+        use radar::{HEAD, NA};
+        for n in [108, 114] {
+            let old: Vec<f32> = (0..n).map(|i| i as f32 + 1.0).collect();
+            let up = upgrade_genome("radar", old.clone());
+            assert_eq!(up.len(), radar::N_GENES);
+            assert_eq!(&up[..HEAD + NA - 1], &old[..HEAD + NA - 1]);
+            assert_eq!(up[HEAD + NA - 1], 0.0, "split shot > split");
+            assert_eq!(up[HEAD + NA], old[107], "split bias");
+        }
+    }
+
+    /// A neural genome from before "split shot", hide and sidestep keeps every
+    /// weight; the new ones are 0.
+    #[test]
+    fn old_neural_genome_keeps_its_weights() {
+        use neural::{B2, NH, NI, SPLIT, W2};
+        let old: Vec<f32> = (0..144).map(|i| i as f32 + 1.0).collect();
+        let up = upgrade_genome("neural", old.clone());
+        assert_eq!(up.len(), neural::N_GENES);
+        assert_eq!(&up[..16], &old[..16]);
+        assert_eq!(up[16], 0.0, "split shot > h1");
+        assert_eq!(&up[NI..NI + 16], &old[16..32]);
+        assert_eq!(&up[W2..W2 + NH], &old[102..108], "food gain row");
+        assert_eq!(&up[W2 + SPLIT * NH..W2 + (SPLIT + 1) * NH], &old[132..138], "split row");
+        assert!(up[W2 + 5 * NH..W2 + 7 * NH].iter().all(|&w| w == 0.0), "hide and sidestep rows");
+        assert_eq!(up[B2 + SPLIT], old[143]);
+        assert_eq!(&up[B2..B2 + 5], &old[138..143]);
+        assert_eq!(up[B2 + 5], 0.0);
     }
 
     /// Neural genomes of the older x/y design start over from the hand-wired net.

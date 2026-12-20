@@ -14,7 +14,7 @@ export interface CompareHooks {
 }
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string): T => document.querySelector<T>(s)!;
-const BUILTIN: [string, string][] = [['hunter', 'field'], ['farmer', 'field'], ['coward', 'field'], ['neural', 'neural'], ['radar', 'radar'], ['radar-base', 'radar'], ['random', 'random']];
+const BUILTIN: [string, string][] = [['hunter', 'field'], ['farmer', 'field'], ['coward', 'field'], ['tracker', 'tracker'], ['neural', 'neural'], ['radar', 'radar'], ['radar-base', 'radar'], ['random', 'random']];
 const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 
 let H: CompareHooks;

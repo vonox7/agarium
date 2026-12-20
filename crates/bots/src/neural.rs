@@ -1,12 +1,16 @@
 //! The neural net: steering that cannot depend on which way the screen is turned.
 //!
-//! The field bot steers along a weighted sum of five arrows (food, danger,
-//! prey, virus, wall) with fixed weights. This net keeps the arrows as
+//! The field bot steers along a weighted sum of arrows (food, danger, prey,
+//! virus, wall, hide) with fixed weights. This net keeps the arrows as
 //! arrows and only learns *how much each one counts right now*:
 //!
 //!   move = g_food·food + g_danger·danger + g_prey·prey + g_virus·virus + g_wall·wall
+//!        + g_hide·hide + g_sidestep·sidestep
 //!
-//! where the gains g come from a small net (16 → 6 tanh → 5 gains + split)
+//! (sidestep: across the danger arrow, to the side where food, prey and open
+//! space are; it makes "run past the threat" one gain instead of a balance
+//! of several), where the gains g come from a small net (17 → 6 tanh → 7
+//! gains + split)
 //! that sees only facts that stay the same when the whole scene is rotated:
 //! the arrows' lengths, how danger lines up with prey, food and walls (dot
 //! products), size, merge ready, and the decision inputs (threat/prey reach
@@ -20,22 +24,34 @@
 //! training it never got better than its hand-wired start. This design gained
 //! 10% over its start in 80 generations, on every one of 5 seeds; README.)
 //!
+//! Split: the net decides when, with "split shot" as an input (a split now
+//! would land on the best prey, as the hunter checks), and the split is aimed
+//! at that prey, not along the move.
+//!
 //! Hand-wired start: gains = the output biases, set to fixed values (a field
-//! bot); unit 1 drives split from "prey near" like neural's split unit; units
-//! 2 and 3 start with small fixed incoming weights and no outgoing weight
-//! (the bot plays as without them, and training can use them at once).
+//! bot; hide and sidestep 0); unit 1 drives split from "prey near", off with
+//! a margin, and "split shot" starts at 0 (wiring it like the hunter's split
+//! check measured 10% worse: splitting costs a bot with one life more than
+//! it gains; training decides); units 2 and 3 start with small fixed incoming weights and no
+//! outgoing weight (the bot plays as without them, and training can use them
+//! at once).
 
 use crate::genome::Gene;
 use crate::senses::Perception;
 use sim::{Action, Agent, Kind, Observation, V2, split_reach};
 use std::fmt::Write;
 
-pub const ARROWS: [&str; 5] = ["food", "danger", "prey", "virus", "wall"];
-pub const INPUTS: [&str; 16] = [
+pub const ARROWS: [&str; 7] = ["food", "danger", "prey", "virus", "wall", "hide", "sidestep"];
+pub const INPUTS: [&str; 17] = [
     "food strength", "danger strength", "prey strength", "virus strength", "wall strength", "danger·prey", "danger·food",
     "danger·wall", "size", "merge ready", "threat reach", "threat size", "danger raw", "prey reach", "prey size", "cells",
+    "split shot",
 ];
-pub const OUTPUTS: [&str; 6] = ["food gain", "danger gain", "prey gain", "virus gain", "wall gain", "split"];
+pub const OUTPUTS: [&str; 8] = ["food gain", "danger gain", "prey gain", "virus gain", "wall gain", "hide gain", "sidestep gain", "split"];
+/// Output index of split (the last; the arrow gains come first).
+pub const SPLIT: usize = ARROWS.len();
+/// Input index of "split shot".
+pub const SHOT: usize = 16;
 pub const NI: usize = INPUTS.len();
 pub const NH: usize = 6;
 pub const NO: usize = OUTPUTS.len();
@@ -69,11 +85,11 @@ pub fn default_genome() -> Vec<f32> {
     for (o, v) in [0.8f32, 2.5, 1.2, 1.0, 1.5].into_iter().enumerate() {
         g[B2 + o] = v;
     }
-    // Unit 1: split when prey is near (neural's split unit: off with margin).
+    // Unit 1: split when prey is near (off with margin; see the module docs).
     g[2] = 4.0; // prey strength
     g[B1] = -3.85;
-    g[W2 + 5 * NH] = 3.0;
-    g[B2 + 5] = -1.5;
+    g[W2 + SPLIT * NH] = 3.0;
+    g[B2 + SPLIT] = -1.5;
     // Units 2 and 3: small fixed incoming weights, no outgoing weight yet.
     let mut k = 0.37f32;
     for j in 1..3 {
@@ -93,8 +109,8 @@ pub struct NeuralBot {
     y: [f32; NO],
     live: Vec<usize>,
     stats: Option<crate::units::Sink>,
-    /// The five arrows of the last think (for the brain panel) and the move direction.
-    arrows: [V2; 5],
+    /// The arrows of the last think (for the brain panel) and the move direction.
+    arrows: [V2; ARROWS.len()],
     dir: V2,
 }
 
@@ -103,7 +119,7 @@ impl NeuralBot {
         let mut g = genome.to_vec();
         g.resize(N_GENES, 0.0);
         let live = (0..NH).filter(|&h| (0..NO).any(|o| g[W2 + o * NH + h] != 0.0)).collect();
-        NeuralBot { g, per: Perception::steering(), x: [0.0; NI], h: [0.0; NH], y: [0.0; NO], live, stats: None, arrows: [V2::ZERO; 5], dir: V2::ZERO }
+        NeuralBot { g, per: Perception::steering(), x: [0.0; NI], h: [0.0; NH], y: [0.0; NO], live, stats: None, arrows: [V2::ZERO; ARROWS.len()], dir: V2::ZERO }
     }
 
     pub fn with_stats(mut self, sink: crate::units::Sink) -> Self {
@@ -126,7 +142,7 @@ impl NeuralBot {
                 a += g[W2 + o * NH + h] * self.h[h];
             }
             // Gains stay linear (a squashed gain would hide changes); split is tanh.
-            self.y[o] = if o == 5 { a.tanh() } else { a };
+            self.y[o] = if o == SPLIT { a.tanh() } else { a };
         }
         if let Some(st) = &self.stats {
             let mut st = st.borrow_mut();
@@ -194,6 +210,14 @@ pub(crate) fn decision(o: &Observation, s: &crate::senses::Senses, seen: &[crate
     [threat, threat_size, danger, prey, prey_size, s.n_cells as f32 / cfg.max_cells as f32]
 }
 
+/// Across `danger` (same length), to the side `toward` leans to (food, prey,
+/// away from walls); with no lean, counter-clockwise. Turns with the scene,
+/// so the net stays direction-free.
+pub(crate) fn sidestep(danger: V2, toward: V2) -> V2 {
+    let p = danger.perp();
+    if p.dot(toward) < 0.0 { p * -1.0 } else { p }
+}
+
 pub(crate) fn squash(v: V2) -> V2 {
     let m = v.len();
     if m < 1e-6 { V2::ZERO } else { v * (m.tanh() / m) }
@@ -205,10 +229,13 @@ impl Agent for NeuralBot {
         if s.n_cells == 0 {
             return Action::toward(s.center);
         }
-        let arrows = [s.food, squash(s.danger), squash(s.prey_field * 2.0), squash(s.virus * 2.0), squash(s.wall)];
+        let danger = squash(s.danger);
+        let (food, prey, wall) = (s.food, squash(s.prey_field * 2.0), squash(s.wall));
+        let arrows = [food, danger, prey, squash(s.virus * 2.0), wall, s.hide, sidestep(danger, food + prey + wall)];
         let unit = |v: V2| v.norm_or(V2::ZERO);
         let dot = |a: V2, b: V2| unit(a).x * unit(b).x + unit(a).y * unit(b).y;
         let d = decision(o, &s, &self.per.seen);
+        let target = crate::senses::split_target(o, &s, &self.per.seen);
         let size = ((s.mass.max(1.0)).log10() - 1.0) / 3.0;
         self.x = [
             arrows[0].len(),
@@ -227,6 +254,7 @@ impl Agent for NeuralBot {
             d[3],
             d[4],
             d[5],
+            target.is_some() as u8 as f32,
         ];
         self.forward();
         let mut dir = V2::ZERO;
@@ -236,7 +264,11 @@ impl Agent for NeuralBot {
         let dir = if dir.len2() < 1e-6 { s.food.norm_or(V2::new(1.0, 0.0)) } else { dir.norm_or(V2::ZERO) };
         self.arrows = arrows;
         self.dir = dir;
-        Action::toward(s.center + dir * 600.0).with_split(self.y[5] > 0.0)
+        // A split goes for the best prey, not along the blended move.
+        match target {
+            Some(p) if self.y[SPLIT] > 0.0 => Action::toward(p).with_split(true),
+            _ => Action::toward(s.center + dir * 600.0).with_split(self.y[SPLIT] > 0.0),
+        }
     }
 
     fn inspect(&self) -> Option<String> {
