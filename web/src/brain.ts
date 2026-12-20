@@ -284,15 +284,12 @@ export function drawBrainOnCell(c: CanvasRenderingContext2D, cx: number, cy: num
     const state = d.split ? 'split attack!' : d.threatened ? 'threatened' : 'safe';
     caption(c, state, cx, cy + r0 + 14 * dpr, d.split ? '#ffd24f' : d.threatened ? '#ff6b81' : '#9fb0d8', dpr);
   } else {
-    // Tiny net: inputs come as x/y pairs ("food x", "food y", ...).
-    const list: { n: string; x: number; y: number }[] = [];
-    for (let i = 0; i + 1 < d.inputs.length; i++) {
-      const a = d.inputs[i], b = d.inputs[i + 1];
-      if (a.endsWith(' x') && b.endsWith(' y')) list.push({ n: a.slice(0, -2), x: d.x[i], y: d.x[i + 1] });
-    }
-    pulls(list, [d.y[0], d.y[1]]);
+    // Neural: each of its five arrows times the gain the net gives it now
+    // (as in the panel's compass), and the direction they add up to.
+    pulls(d.arrowNames.map((n, k) => ({ n, x: d.arrows[2 * k] * d.y[k], y: d.arrows[2 * k + 1] * d.y[k] })), d.dir);
     const mi = d.inputs.indexOf('merge ready');
-    caption(c, `merge ${mi >= 0 ? d.x[mi].toFixed(2) : '–'} · split ${d.y[2] > 0 ? 'wants' : 'no'}`, cx, cy + r0 + 14 * dpr, '#dfe7ff', dpr);
+    const si = d.outputs.indexOf('split');
+    caption(c, `merge ${mi >= 0 ? d.x[mi].toFixed(2) : '–'} · split ${si >= 0 && d.y[si] > 0 ? 'wants' : 'no'}`, cx, cy + r0 + 14 * dpr, '#dfe7ff', dpr);
   }
   c.restore();
 }
