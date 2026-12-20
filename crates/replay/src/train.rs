@@ -14,6 +14,9 @@
 //! * **place**: leaderboard place, top-heavy: 1st counts 1, 2nd 1/2, 3rd 1/3...
 //! * **size**: its mass as a share of the leader's mass.
 //!
+//! Place and size can count only the end of each game (`last_secs`, e.g. 10:
+//! the last 10 seconds); time alive always counts the whole game.
+//!
 //! Each part is divided by the opponents' average for that part, so 1.0 =
 //! "as good as an average fixed opponent", and the weighted mean of the three
 //! is the fitness. Because opponents never change, scores are comparable
@@ -62,19 +65,33 @@ impl Score {
 pub struct Scorer {
     sums: Vec<[f64; 3]>,
     samples: u32,
+    /// Samples counted for place and size (those after `from_tick`).
+    late: u32,
+    from_tick: u32,
     every: u32,
     order: Vec<(f32, usize)>,
 }
 
 impl Scorer {
     pub fn new(players: usize, tick_rate: u32) -> Self {
-        Scorer { sums: vec![[0.0; 3]; players], samples: 0, every: tick_rate.max(1), order: Vec::new() }
+        Scorer { sums: vec![[0.0; 3]; players], samples: 0, late: 0, from_tick: 0, every: tick_rate.max(1), order: Vec::new() }
+    }
+    /// Place and size only from the last `last_secs` seconds of a game of
+    /// `ticks` ticks (0 = the whole game); time alive always counts the whole game.
+    pub fn tail(players: usize, tick_rate: u32, ticks: u32, last_secs: f64) -> Self {
+        let mut s = Scorer::new(players, tick_rate);
+        if last_secs > 0.0 {
+            s.from_tick = ticks.saturating_sub((last_secs * tick_rate as f64).round() as u32);
+        }
+        s
     }
     pub fn observe(&mut self, w: &World) {
         if !w.tick.is_multiple_of(self.every) {
             return;
         }
         self.samples += 1;
+        let late = w.tick > self.from_tick;
+        self.late += late as u32;
         self.order.clear();
         self.order.extend(w.players.iter().enumerate().filter(|(_, p)| p.alive).map(|(i, p)| (p.mass, i)));
         self.order.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
@@ -87,14 +104,17 @@ impl Scorer {
             }
             let s = &mut self.sums[i];
             s[0] += 1.0;
-            s[1] += 1.0 / (rank + 1) as f64;
-            s[2] += mass as f64 / top;
+            if late {
+                s[1] += 1.0 / (rank + 1) as f64;
+                s[2] += mass as f64 / top;
+            }
         }
     }
     /// Raw averages for player `i`.
     pub fn raw(&self, i: usize) -> [f64; 3] {
-        let n = self.samples.max(1) as f64;
-        self.sums[i].map(|v| v / n)
+        let (n, late) = (self.samples.max(1) as f64, self.late.max(1) as f64);
+        let s = self.sums[i];
+        [s[0] / n, s[1] / late, s[2] / late]
     }
 }
 
@@ -123,6 +143,8 @@ pub struct Settings {
     pub block: usize,
     /// Rank candidates within each game before averaging (robust to lucky games).
     pub game_ranks: bool,
+    /// Place and size count only the last this many seconds of each game (0 = all of it).
+    pub last_secs: f64,
     pub weights: [f64; 3],
     /// The text this was parsed from (saved with the run).
     pub text: String,
@@ -163,6 +185,7 @@ impl Settings {
             block: get(&kv, "block", 0usize)?,
             auto_sigma: get(&kv, "auto_sigma", 0u8)? != 0,
             game_ranks: get(&kv, "game_ranks", 1u8)? != 0,
+            last_secs: get(&kv, "last_secs", 0.0f64)?.max(0.0),
             weights: [w("w_alive")?, w("w_place")?, w("w_size")?],
             text: text.to_string(),
             base,
@@ -178,6 +201,8 @@ pub struct Job {
     pub opponents: String,
     pub kind: String,
     pub generation: u32,
+    /// See [`Settings::last_secs`].
+    pub last_secs: f64,
     /// Candidate genomes; the last one is the unchanged starting genome.
     pub cands: Vec<Vec<f32>>,
 }
@@ -185,8 +210,8 @@ pub struct Job {
 impl Job {
     pub fn to_text(&self) -> String {
         let mut s = format!(
-            "seed={}\nticks={}\ncopies={}\nopponents={}\nkind={}\ngen={}\n",
-            self.seed, self.ticks, self.copies, self.opponents, self.kind, self.generation
+            "seed={}\nticks={}\ncopies={}\nopponents={}\nkind={}\ngen={}\nlast={}\n",
+            self.seed, self.ticks, self.copies, self.opponents, self.kind, self.generation, self.last_secs
         );
         for c in &self.cands {
             s.push_str("cand=");
@@ -198,12 +223,13 @@ impl Job {
         s
     }
     pub fn parse(text: &str) -> Result<Job, String> {
-        let mut j = Job { seed: 0, ticks: 0, copies: 1, opponents: String::new(), kind: String::new(), generation: 0, cands: Vec::new() };
+        let mut j = Job { seed: 0, ticks: 0, copies: 1, opponents: String::new(), kind: String::new(), generation: 0, last_secs: 0.0, cands: Vec::new() };
         for line in text.lines() {
             let Some((k, v)) = line.split_once('=') else { continue };
             let num = |v: &str| v.parse::<u64>().map_err(|_| format!("bad {k}"));
             match k {
                 "seed" => j.seed = num(v)?,
+                "last" => j.last_secs = v.parse().map_err(|_| "bad last")?,
                 "ticks" => j.ticks = num(v)? as u32,
                 "copies" => j.copies = num(v)? as usize,
                 "gen" => j.generation = num(v)? as u32,
@@ -243,7 +269,7 @@ impl Job {
     /// Plays the game headless; one score per candidate (copies averaged).
     pub fn run(&self) -> Result<Vec<Score>, String> {
         let mut sc: Option<Scorer> = None;
-        let first = self.play(|w| sc.get_or_insert_with(|| Scorer::new(w.players.len(), w.cfg.tick_rate)).observe(w))?;
+        let first = self.play(|w| sc.get_or_insert_with(|| Scorer::tail(w.players.len(), w.cfg.tick_rate, self.ticks, self.last_secs)).observe(w))?;
         let sc = sc.ok_or("no ticks")?;
         // Normalize by the opponents' average.
         let mut avg = [0.0f64; 3];
@@ -481,6 +507,7 @@ impl Trainer {
             opponents: self.s.opponents.clone(),
             kind: self.s.base.kind.clone(),
             generation: g,
+            last_secs: self.s.last_secs,
             cands,
         })
     }
