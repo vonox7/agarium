@@ -3,7 +3,7 @@
 // Training is open-ended: start, pause, continue, as long as you like.
 import { compareRoute, compareWith, initCompare, renderCompare } from './compare';
 import { setRoute } from './nav';
-import { addStrategy, decodeShare, freeName, nameProblem, onStrategiesChange, parse, removeStrategy, shareUrl, strategies, strategyCss } from './library';
+import { addStrategy, builtins, decodeShare, freeName, nameProblem, onStrategiesChange, parse, removeStrategy, shareUrl, strategies, strategyCss } from './library';
 import { Pool } from './pool';
 import { drawNetGraph, netInfoHtml, netNodeAt, type NetKind, type NetLayout } from './netgraph';
 import { hideTip, showTip } from './tips';
@@ -1327,7 +1327,9 @@ function mineAction(act: string, name: string, b: HTMLElement): void {
   hideTip();
   if (act === 'play') {
     $('#lab').classList.add('hidden');
-    H.play(`${name}:40, hunter:35, farmer:35, coward:25, neural:20, radar:20, random:5`);
+    // 200 bots: yours as many as each built-in of the default mix.
+    const per = Math.round(200 / (builtins().length + 1));
+    H.play(`${name}:${per}, ${200 - per}`);
   } else if (act === 'compare') {
     compareWith(name);
     showTab('compare');

@@ -48,19 +48,14 @@ pub fn valid_name(name: &str) -> bool {
 
 pub const KINDS: &[&str] = &["field", "tracker", "neural", "radar", "random"];
 /// Built-in strategies usable by name in rosters (see also [`presets`]).
-/// `tracker` is not in the default mix (yet): add it to a roster to compare.
 pub const PRESETS: &[&str] = &["hunter", "farmer", "coward", "tracker", "neural", "radar", "random"];
 /// Suffix of a tuned built-in's hand-made original: `radar-base`.
 pub const BASE_SUFFIX: &str = "-base";
 
-/// Default roster shares for "N bots".
-pub const DEFAULT_MIX: &[(&str, u32)] =
-    &[("hunter", 27), ("farmer", 24), ("coward", 18), ("neural", 13), ("radar", 13), ("random", 5)];
-
 /// Every built-in strategy name: [`PRESETS`], plus `<name>-base` for each
 /// built-in that has a tuned genome (presets/ folder). The tuned genome runs
-/// under the plain name, the hand-made original keeps playing as `-base`, so
-/// both are in the default mix, like hunter, farmer and coward.
+/// under the plain name, the hand-made original keeps playing as `-base`.
+/// The default mix is all of them, the same number of bots each.
 pub fn presets() -> Vec<String> {
     let mut out = Vec::new();
     for p in PRESETS {
@@ -75,21 +70,6 @@ pub fn presets() -> Vec<String> {
 /// Does built-in `name` run a tuned genome from the presets/ folder?
 pub fn is_tuned(name: &str) -> bool {
     TUNED.iter().any(|t| t.0 == name)
-}
-
-/// The default mix with each tuned built-in's share split between it and its
-/// hand-made original (`-base`).
-pub fn default_mix() -> Vec<(String, u32)> {
-    let mut out = Vec::new();
-    for &(name, share) in DEFAULT_MIX {
-        if is_tuned(name) {
-            out.push((name.to_string(), share - share / 2));
-            out.push((format!("{name}{BASE_SUFFIX}"), share / 2));
-        } else {
-            out.push((name.to_string(), share));
-        }
-    }
-    out
 }
 
 pub fn genes(kind: &str) -> Option<Vec<Gene>> {
@@ -364,13 +344,15 @@ fn split_top(s: &str) -> Vec<String> {
     out
 }
 
+/// The default mix: `total` bots spread evenly over every built-in strategy
+/// ([`presets`]); the first `total % n` get one more.
 pub fn default_roster(total: u32) -> Vec<Spec> {
-    let mix = default_mix();
-    let sum: u32 = mix.iter().map(|m| m.1).sum();
-    let mut out: Vec<Spec> = Vec::with_capacity(total as usize);
-    for (i, (name, share)) in mix.iter().enumerate() {
-        let n = if i + 1 == mix.len() { total - out.len() as u32 } else { total * share / sum };
-        out.extend(std::iter::repeat_n(preset(name).unwrap(), n as usize));
+    let names = presets();
+    let n = names.len() as u32;
+    let mut out = Vec::with_capacity(total as usize);
+    for (i, name) in names.iter().enumerate() {
+        let count = total / n + u32::from((i as u32) < total % n);
+        out.extend(std::iter::repeat_n(preset(name).unwrap(), count as usize));
     }
     out
 }

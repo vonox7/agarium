@@ -214,7 +214,10 @@ table.matrix th small { display: block; font-size: 10px; color: var(--dim); font
 
 /* menu roster */
 .row.col { flex-direction: column; align-items: stretch; gap: 6px; }
-#roster { font: 13px ui-monospace, monospace; color: var(--text); background: rgba(10,14,28,.9); border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; width: 100%; }
+#opponents { width: 90px; margin-left: 6px; }
+#botPick .chk { margin: 0; color: var(--text); }
+#botPick .chk .dot { width: 8px; height: 8px; }
+#botPick .chipgroup > b { cursor: pointer; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chips button { --py: 3px; padding-inline: 9px; font-size: 12px; border-radius: 999px; }
 /* legend */

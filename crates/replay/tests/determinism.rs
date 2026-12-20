@@ -47,6 +47,12 @@ fn roster_specs_parse() {
         assert_ne!(bots::preset("radar").unwrap().genome, bots::preset("radar-base").unwrap().genome);
         assert_eq!(bots::preset("radar-base").unwrap().genome, bots::radar::default_genome());
     }
+    // The default mix: every built-in (and -base) the same number of bots, ±1.
+    let mix = bots::parse_roster("200").unwrap();
+    for p in bots::presets() {
+        let n = mix.iter().filter(|s| s.label == p).count() as u32;
+        assert!(n == 200 / bots::presets().len() as u32 || n == 200 / bots::presets().len() as u32 + 1, "{p}: {n}");
+    }
     // A bare number in a list adds that many bots in the default mix.
     assert_eq!(bots::parse_roster("hunter:20, 120").unwrap().len(), 140);
     let text = r[0].to_text();

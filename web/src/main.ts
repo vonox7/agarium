@@ -2,7 +2,7 @@ import { Renderer } from './gl';
 import { comparePick } from './compare';
 import { onRouteChange, route, setRoute, withoutHistory } from './nav';
 import { initLab, openLab, openShared, trainingRunning } from './lab';
-import { builtins, initLibrary, onStrategiesChange, strategies } from './library';
+import { builtins, initLibrary, onStrategiesChange, strategies, strategyCss } from './library';
 import { Pool } from './pool';
 import { renderReport } from './report';
 import { cellArrow, drawBrain, drawBrainOnCell, worldTips } from './brain';
@@ -59,14 +59,13 @@ async function boot(): Promise<void> {
     return;
   }
   $<HTMLInputElement>('#seed').value = String(Math.floor(Math.random() * 1e6));
-  const saved = localStorage.getItem('roster');
-  if (saved) $<HTMLInputElement>('#roster').value = saved;
+  const saved = localStorage.getItem('opponents');
+  if (saved) $<HTMLInputElement>('#opponents').value = saved;
   initLibrary(W, pool);
-  addBaseChips();
   bindUi();
-  onStrategiesChange(renderMineChips);
-  renderMineChips();
-  initLab({ W, pool, openReplay, play: (roster) => { $<HTMLInputElement>('#roster').value = roster; startGame(); }, status: (t) => { $('#labCard').textContent = t || 'Evolve a strategy with a genetic search, right here in the browser.'; if (W) applyPause(); } });
+  onStrategiesChange(renderBotPick);
+  renderBotPick();
+  initLab({ W, pool, openReplay, play: (roster) => startGame(false, roster), status: (t) => { $('#labCard').textContent = t || 'Evolve a strategy with a genetic search, right here in the browser.'; if (W) applyPause(); } });
   startDemo();
   const first = route();
   withoutHistory(() => { showMenu(); goTo(first); });
@@ -210,37 +209,61 @@ function startDemo(): void {
   setCam('leader');
 }
 
-/** Custom game: a `<name>-base` chip next to each tuned built-in (its hand-made original). */
-function addBaseChips(): void {
-  for (const [n] of builtins()) {
-    if (!n.endsWith('-base')) continue;
-    const orig = document.querySelector<HTMLElement>(`#presets [data-p="${n.slice(0, -5)}"]`);
-    if (!orig) continue;
-    const b = document.createElement('button');
-    b.dataset.p = n;
-    b.textContent = n;
-    orig.after(b);
+// ---- custom game: which bots, how many --------------------------------
+
+/** Strategies the user unchecked (so new ones start checked). */
+const botsOff = new Set<string>(((): string[] => { try { return JSON.parse(localStorage.getItem('botsOff') ?? '[]') as string[]; } catch { return []; } })());
+
+const GROUPS: [string, string, (kind: string) => boolean][] = [
+  ['field', 'field', (k) => k === 'field'],
+  ['motion', 'tracker', (k) => k === 'tracker'],
+  ['nets', 'neural', (k) => k === 'neural' || k === 'radar'],
+  ['baseline', 'baseline', (k) => k === 'random'],
+];
+
+/** Custom game: a checkbox per strategy (built-ins, then the user's), grouped by algorithm. */
+function renderBotPick(): void {
+  const box = (n: string, tip: string): string =>
+    `<label class="chk" data-tip="${esc(tip)}"><input type="checkbox" data-s="${esc(n)}"${botsOff.has(n) ? '' : ' checked'}><span class="dot" style="background:${strategyCss(n)}"></span>${esc(n)}</label>`;
+  const group = (label: string, algo: string, boxes: string[]): string =>
+    boxes.length ? `<span class="chipgroup"><b data-algo="${algo}">${label}</b>${boxes.join('')}</span>` : '';
+  const html = GROUPS.map(([label, algo, has]) => group(label, algo, builtins().filter(([, k]) => has(k)).map(([n]) => box(n, strategyTip(n)))));
+  html.push(group('mine', 'mine', strategies().map((s) => box(s.name, `**${s.name}** · ${s.kind}\n${s.from ? `Trained from ${s.from}` : 'Imported'}`))));
+  $('#botPick').innerHTML = html.join('');
+  for (const b of document.querySelectorAll<HTMLElement>('#botPick [data-algo]')) {
+    const a = b.dataset.algo!;
+    const what = a === 'field' || a === 'tracker' ? algorithmTip(a)
+      : a === 'neural' ? '**Algorithms:** {neural} and {radar}\nTwo small neural nets.'
+      : a === 'mine' ? '**My strategies**\nBots you trained or imported in the Training lab.'
+      : '**Baseline**\n{random}: moves at random. Any real strategy must beat it.';
+    b.dataset.tip = `${what}\n\n**Click** to check or uncheck the whole group`;
   }
 }
 
-/** Custom game: one chip per strategy of the user's. */
-function renderMineChips(): void {
-  const mine = strategies();
-  const g = $('#presetsMine');
-  g.classList.toggle('hidden', !mine.length);
-  g.querySelector('span')!.innerHTML = mine
-    .map((s) => `<button data-p="${esc(s.name)}" data-tip="${esc(`**${s.name}** · ${s.kind}\n${s.from ? `Trained from ${s.from}` : 'Imported'}\n\n**Click** to add 20`)}">${esc(s.name)}</button>`)
-    .join('');
+/** Checked strategies, in display order. */
+function pickedBots(): string[] {
+  return [...document.querySelectorAll<HTMLInputElement>('#botPick input[data-s]')].filter((i) => i.checked).map((i) => i.dataset.s!);
+}
+
+/** The roster: the opponents spread evenly over the checked strategies. */
+function customRoster(): string {
+  const total = Math.max(1, Math.floor(+$<HTMLInputElement>('#opponents').value) || 200);
+  const names = pickedBots();
+  if (!names.length) return String(total);
+  return names
+    .map((n, i) => [n, Math.floor(total / names.length) + (i < total % names.length ? 1 : 0)] as const)
+    .filter(([, c]) => c > 0)
+    .map(([n, c]) => `${n}:${c}`)
+    .join(', ');
 }
 
 /** A live game against the custom-game roster: with you in it (Play), or
  *  bots only (Watch: the same live game, just watched). */
-function startGame(watch = false): void {
-  const roster = $<HTMLInputElement>('#roster').value.trim() || '200';
+function startGame(watch = false, roster = customRoster()): void {
   writeIn(roster);
   const r = W.start_play(+$<HTMLInputElement>('#seed').value >>> 0, Math.max(1, +$<HTMLInputElement>('#think').value || BOT_THINK), watch ? 0 : 1);
   if (r < 0) return showMenu(str(-r));
-  localStorage.setItem('roster', roster);
+  localStorage.setItem('opponents', $<HTMLInputElement>('#opponents').value);
   $<HTMLInputElement>('#seed').value = String(Math.floor(Math.random() * 1e6));
   setMode('play');
   closeModals();
@@ -423,25 +446,22 @@ function giveUp(): void {
 function bindUi(): void {
   $('#btnStart').onclick = () => startGame();
   $('#btnNew').onclick = () => startGame(botsOnly());
-  $('#roster').onkeydown = (e) => { if (e.key === 'Enter') startGame(); };
-  for (const b of document.querySelectorAll<HTMLElement>('#presets [data-algo]')) {
-    const a = b.dataset.algo!;
-    b.dataset.tip = a === 'field' ? `${algorithmTip('field')}\nEach button adds 20 bots with that strategy.`
-      : a === 'tracker' ? `${algorithmTip('tracker')}\nThe button adds 20 bots. Not in the default mix: add it to compare.`
-      : a === 'neural' ? '**Algorithms:** {neural} and {radar}\nTwo small neural nets.'
-      : '**Baseline**\n{random}: moves at random. Any real strategy must beat it.';
-  }
-  for (const b of document.querySelectorAll<HTMLElement>('#presets [data-p]')) {
-    const p = b.dataset.p!;
-    b.dataset.tip = p === 'default'
-      ? '**Default mix**\n200 bots of every algorithm and strategy.\n**Click** to reset the list'
-      : `${strategyTip(p)}\n\n**Click** to add 20`;
-  }
-  $('#presets').onclick = (e) => {
-    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-p]');
-    if (!b) return;
-    const inp = $<HTMLInputElement>('#roster');
-    inp.value = b.dataset.p === 'default' ? '200' : (/^\d+$/.test(inp.value.trim()) ? '' : inp.value.trim() + (inp.value.trim() ? ', ' : '')) + `${b.dataset.p}:20`;
+  $('#opponents').onkeydown = (e) => { if (e.key === 'Enter') startGame(); };
+  $('#botPick').onchange = (e) => {
+    const i = e.target as HTMLInputElement;
+    if (i.checked) botsOff.delete(i.dataset.s!); else botsOff.add(i.dataset.s!);
+    localStorage.setItem('botsOff', JSON.stringify([...botsOff]));
+  };
+  $('#botPick').onclick = (e) => {
+    const g = (e.target as HTMLElement).closest('b[data-algo]')?.parentElement;
+    if (!g) return;
+    const boxes = [...g.querySelectorAll<HTMLInputElement>('input[data-s]')];
+    const on = !boxes.every((i) => i.checked);
+    for (const i of boxes) {
+      i.checked = on;
+      if (on) botsOff.delete(i.dataset.s!); else botsOff.add(i.dataset.s!);
+    }
+    localStorage.setItem('botsOff', JSON.stringify([...botsOff]));
   };
   $('#btnHelp').onclick = () => $('#legend').classList.toggle('hidden');
   $('#btnCloseLegend').onclick = () => $('#legend').classList.add('hidden');

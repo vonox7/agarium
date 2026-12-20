@@ -73,7 +73,7 @@ Two separate ideas:
 | algorithm | built-in strategies | idea |
 |---|---|---|
 | `field` | `hunter` (chases prey, splits onto it), `farmer` (eats food, avoids fights), `coward` (flees, hides under viruses) | weighted steering field: food, prey, threat, virus, wall, hide, split-kill |
-| `tracker` | `tracker` (the hunter's weights + motion; not in the default mix) | the field bot plus **motion**: it remembers where the cells it saw were at its last think, so every cell in view has a velocity. Threats count where they are or where they will be in `threat_ahead` seconds, whichever is worse; prey is chased (and split at) where it will be in `prey_ahead` seconds; a threat pushes `1 + approach × closing` times as hard (closing: its speed toward me, -1..1). With all three at 0 it plays exactly like the hunter |
+| `tracker` | `tracker` (the hunter's weights + motion) | the field bot plus **motion**: it remembers where the cells it saw were at its last think, so every cell in view has a velocity. Threats count where they are or where they will be in `threat_ahead` seconds, whichever is worse; prey is chased (and split at) where it will be in `prey_ahead` seconds; a threat pushes `1 + approach × closing` times as hard (closing: its speed toward me, -1..1). With all three at 0 it plays exactly like the hunter |
 | `neural` | default weights | arrow-gain net: steers along seven arrows (food, danger, edible cells, viruses, walls, hide under a virus, sidestep across the danger toward open space), each times a gain from a tiny MLP 17 → 6 → 7 gains + split. Its inputs don't depend on direction (arrow lengths, how danger lines up with prey/food/walls, size, merge readiness, threat/prey in split reach and their size, raw danger, cells, split shot), so it behaves the same whichever way it faces. Splits go for the best prey in split reach (164 weights) |
 | `radar` | default weights | Egocentric radar (8 directions × {food, threat, prey, obstacle} + size, cells, merge ready); one shared net (15 → 6 → 1) scores each direction from what is ahead, beside and behind it, and the bot steers along the softmax blend; linear split unit (globals, most prey, most threat, split shot), splits go for the best prey in split reach (109 weights). Threats are judged against each of its cells; a cell its biggest cell can eat is prey even if it threatens a small piece |
 | `random` | default | baseline |
@@ -88,8 +88,7 @@ output that starts silent, like the split unit, so trained weights keep playing 
 
 **Tuned built-ins**: a genome file in `crates/bots/presets/<name>/` (from the lab's *Propose as the new built-in*)
 becomes that built-in: `radar` now runs the tuned genome. The hand-made original keeps playing as `radar-base`;
-both are in the default mix (the radar share split between them) and have their own chip in the custom game,
-like hunter, farmer and coward for the field algorithm.
+both are in the default mix and have their own checkbox in the custom game.
 
 **Slack genes** (`threat_slack`, `prey_slack`, last in every gene list but `random`'s): margins on the eat rule.
 A cell counts as a threat from `1.25 × (1 − threat_slack)` times my cell's mass, and as prey only up to
@@ -117,7 +116,10 @@ like the hunter's split check made both nets worse (neural 1.02 vs 1.13, radar-b
 player): with one life, splitting costs more than it gains. So it starts at weight 0 and training decides. Old
 genomes keep every weight (the new inputs and arrows start at 0).
 
-Rosters (custom game): `"200"` (default mix) or `"hunter:40, hunter{prey=6;threat=2}:20, radar:30, random:10"`;
+**Default mix**: every built-in strategy (each `-base` included) gets the same number of bots, ±1. The custom game
+has a checkbox per strategy (all on by default) and one opponent count, spread evenly over the checked ones.
+
+Rosters (training, comparisons, tests): `"200"` (default mix) or `"hunter:40, hunter{prey=6;threat=2}:20, radar:30, random:10"`;
 a bare number in a list adds that many default-mix bots (`"radar:20, radar-base:20, 120"`).
 
 ### Training

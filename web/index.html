@@ -109,15 +109,8 @@
     <details id="custom">
       <summary>Custom game <span class="hint">bots, seed, bot speed (for Play and Watch)</span></summary>
       <div class="row col">
-        <label><span class="tt" data-tip="**Opponents**&#10;A number = that many bots in the default mix.&#10;Or a list of strategies with counts:&#10;`hunter:40, radar:30`&#10;Override genes in braces:&#10;`coward{threat=20}:20`">Opponents</span> <input type="text" id="roster" value="200" spellcheck="false" autocomplete="off"></label>
-        <div id="presets" class="chips">
-          <button data-p="default">default mix</button>
-          <span class="chipgroup"><b data-algo="field">field</b><button data-p="hunter">hunter</button><button data-p="farmer">farmer</button><button data-p="coward">coward</button></span>
-          <span class="chipgroup"><b data-algo="tracker">motion</b><button data-p="tracker">tracker</button></span>
-          <span class="chipgroup"><b data-algo="neural">nets</b><button data-p="neural">neural</button><button data-p="radar">radar</button></span>
-          <span class="chipgroup"><b data-algo="baseline">baseline</b><button data-p="random">random</button></span>
-          <span class="chipgroup hidden" id="presetsMine"><b data-tip="**My strategies**&#10;Bots you trained or imported in the Training lab.">mine</b><span></span></span>
-        </div>
+        <label data-tip="**Opponents**&#10;How many bots play, spread evenly over the checked strategies (the first ones get one more when it doesn’t divide).">Opponents <input type="number" id="opponents" value="200" min="1" max="2000"></label>
+        <div id="botPick" class="chips"></div>
       </div>
       <div class="row">
         <label data-tip="**Seed**&#10;Same seed + same opponents = the same map and the same bot decisions.">Seed <input type="number" id="seed" value="1"></label>
