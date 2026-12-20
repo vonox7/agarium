@@ -101,6 +101,7 @@ body.mode-replay #bottombar { width: min(980px, 100%); }
 body.mode-play:not(.spectating) #bottombar { display: none; }
 #replayCtl { display: flex; align-items: center; gap: 10px; flex: 1 1 340px; min-width: 0; }
 #replayCtl > * { flex: none; }
+body.botsonly #replayCtl { flex: none; }
 #replayCtl > #seek { flex: 1 1 60px; min-width: 40px; accent-color: var(--accent); }
 #speed { width: 70px; }
 #time { font: 12px ui-monospace, monospace; color: var(--dim); white-space: nowrap; }
