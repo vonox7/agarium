@@ -80,6 +80,16 @@ Two separate ideas:
 
 `glutton` is accepted as an old name for `farmer`.
 
+**`radar-dodge`** (not in the default mix) is the tuned radar with its obstacle weights edited by hand
+(`radar::dodge_viruses`): every hidden unit's obstacle weights are replaced, the strongest unit gets "obstacle
+ahead −4, beside −1, behind +1" (signed by its output weight), the others 0. The obstacle channel is a virus that
+would pop the bot, or a map edge on screen, so away from those it plays exactly like `radar`. The tuned radar had
+learned to *go for* viruses (its "obstacle beside" pull was +9, i.e. it slides along them). Measured natively
+(`cargo run --release -p agarium-replay --example dodge -- 48`; 48 two-minute games, 20 of each among 120 default-mix
+bots, one life): radar pops 1.76 viruses per bot, radar-dodge 0.14; radar-dodge scores 0.79× ± 0.02 radar, still
+above every other built-in but neural. Popping viruses is worth a lot to the radar. Weaker or stronger edits
+(−2/−0.5/+0.5, −8/−2/+2) score about the same or worse.
+
 **Bots don't eject (`W`).** Only the human can. Ejecting made training too complicated, so it was taken out
 of every bot: the nets' eject output, the random bot's `eject_prob` and the field bots' virus shots
 (`virus_shot`: eject into a virus until it fires a new virus at a big enemy behind it). Old genomes still load;
@@ -190,9 +200,14 @@ built-in it started from, all more than 4 standard errors above 1.0.
 The lab has three tabs:
 
 * **Train**: the above. Save the current bot under a name of your own.
-* **Compare**: any strategies, built-in or yours, as equal groups of bots in the same games (4–32 games, all
-  workers), scored like training against the average player, with ± ranges so you can tell luck from skill.
-  Any game can be replayed.
+* **Compare**: any strategies, built-in or yours, as equal groups of bots in the same games (4–32 games, or
+  *Auto*, all workers), scored like training against the average player, with ± ranges so you can tell luck from
+  skill. *Auto* keeps playing until, 3 finished games in a row, the last 5 games moved no strategy's average by
+  more than ⅓ of its standard error (at least 10 games, at most 200). Each strategy also shows its virus pops
+  (first life) and its score against the leader, game by game (paired, with z). Two charts: every game as a dot
+  on two chosen axes (score, alive, place, size, virus pops; averages with ±2 standard errors; click a dot to
+  watch that game), and each average score as the games come in. `#compare=radar,radar-dodge` opens the tab with
+  exactly those picked. Any game can be replayed.
 * **My strategies**: saved and imported bots (stored in the browser as genome texts). Play against one,
   compare it, train it further, download it, or copy a share link (`#s=name~kind~genes`, the genes as
   base64 float32) that adds it for whoever opens it. Your strategies also appear in the custom game roster.

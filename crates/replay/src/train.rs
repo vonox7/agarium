@@ -1115,13 +1115,20 @@ impl Compare {
         Ok(m)
     }
 
-    /// Per strategy, in roster order: (label, number of bots, score).
-    pub fn run(&self) -> Result<Vec<(String, u32, Score)>, String> {
+    /// Per strategy, in roster order: (label, number of bots, score, virus pops per bot).
+    pub fn run(&self) -> Result<Vec<(String, u32, Score, f64)>, String> {
         let mut m = self.start()?;
         let mut sc = Scorer::new(m.world.players.len(), m.world.cfg.tick_rate);
+        // Virus pops in the first life only, like the score.
+        let mut first_pops = vec![0u32; m.world.players.len()];
         for _ in 0..self.ticks {
             m.step();
             sc.observe(&m.world);
+            for (f, p) in first_pops.iter_mut().zip(&m.world.players) {
+                if p.stats.deaths == 0 {
+                    *f = p.stats.virus_pops;
+                }
+            }
         }
         let n = m.info.len();
         let mut avg = [0.0f64; 3];
@@ -1131,21 +1138,24 @@ impl Compare {
                 avg[k] += r[k] / n as f64;
             }
         }
-        let mut out: Vec<(String, u32, Score)> = Vec::new();
+        let mut out: Vec<(String, u32, Score, f64)> = Vec::new();
         for (i, p) in m.info.iter().enumerate() {
             let raw = sc.raw(i);
             let one = Score { raw, rel: [0, 1, 2].map(|k| raw[k] / avg[k].max(1e-9)) };
+            let pops = first_pops[i] as f64;
             match out.iter_mut().find(|e| e.0 == p.strategy) {
                 Some(e) => {
                     e.1 += 1;
                     e.2.add(&one, 1.0);
+                    e.3 += pops;
                 }
-                None => out.push((p.strategy.clone(), 1, one)),
+                None => out.push((p.strategy.clone(), 1, one, pops)),
             }
         }
         for e in &mut out {
             let k = e.1 as f64;
             e.2 = Score { rel: e.2.rel.map(|v| v / k), raw: e.2.raw.map(|v| v / k) };
+            e.3 /= k;
         }
         Ok(out)
     }
@@ -1159,10 +1169,11 @@ impl Compare {
     }
 }
 
-pub fn compare_to_text(r: &[(String, u32, Score)]) -> String {
+/// One line per strategy: label, bots, the six score numbers, virus pops per bot (tab-separated).
+pub fn compare_to_text(r: &[(String, u32, Score, f64)]) -> String {
     let mut o = String::new();
-    for (l, n, s) in r {
-        let _ = writeln!(o, "{l}\t{n}\t{}", scores_to_text(std::slice::from_ref(s)).trim());
+    for (l, n, s, pops) in r {
+        let _ = writeln!(o, "{l}\t{n}\t{}\t{pops}", scores_to_text(std::slice::from_ref(s)).trim());
     }
     o
 }

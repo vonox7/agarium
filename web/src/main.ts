@@ -1,4 +1,5 @@
 import { Renderer } from './gl';
+import { comparePick } from './compare';
 import { initLab, openLab, openShared, trainingRunning } from './lab';
 import { initLibrary, onStrategiesChange, strategies } from './library';
 import { Pool } from './pool';
@@ -68,6 +69,14 @@ async function boot(): Promise<void> {
   showMenu();
   // A shared strategy link (on load, or pasted into an open tab): offer to add it.
   const shared = () => {
+    // `#compare=radar,radar-dodge`: open the Compare tab with exactly those picked.
+    if (location.hash.startsWith('#compare=')) {
+      comparePick(decodeURIComponent(location.hash.slice(9)).split(',').map((s) => s.trim()).filter(Boolean));
+      $('#menu').classList.add('hidden');
+      openLab('compare');
+      applyPause();
+      return;
+    }
     if (!location.hash.startsWith('#s=')) return;
     if (openShared(location.hash)) { $('#menu').classList.add('hidden'); applyPause(); }
     history.replaceState(null, '', location.pathname + location.search);

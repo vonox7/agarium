@@ -122,7 +122,7 @@ export function decodeShare(hash: string): { name: string; kind: string; genome:
 
 const FIXED: Record<string, string> = {
   human: '#ffc83d', hunter: '#f0525c', farmer: '#f08a34', glutton: '#f08a34', coward: '#3e9cf0', neural: '#a66cf5',
-  tracker: '#c9925a', radar: '#e8559e', field: '#2fbfae', random: '#737d92', start: '#e6ecf8',
+  tracker: '#c9925a', radar: '#e8559e', 'radar-dodge': '#5fe0c0', field: '#2fbfae', random: '#737d92', start: '#e6ecf8',
 };
 
 export function strategyCss(name: string): string {
