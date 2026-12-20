@@ -1,5 +1,5 @@
 // Compare tab: several strategies in the same games, scored the same way as
-// training (time alive, leaderboard place, size; relative to all players).
+// training (life, leaderboard place, size; relative to all players).
 import { builtins, strategies } from './library';
 import type { Pool } from './pool';
 import { setRoute } from './nav';
@@ -28,7 +28,7 @@ const STREAK = 3;
 /** What a chart axis can show, per strategy and game. */
 const METRICS: { id: string; label: string; tip: string; fmt: (v: number) => string }[] = [
   { id: 'score', label: 'Score', tip: 'Weighted score (Train tab weights), 1.0 = the average player', fmt: (v) => v.toFixed(2) },
-  { id: 'alive', label: 'Alive', tip: 'Time alive, relative to the average player', fmt: (v) => v.toFixed(2) },
+  { id: 'alive', label: 'Life', tip: 'Life (log mass over the game, 0 once eaten), relative to the average player', fmt: (v) => v.toFixed(2) },
   { id: 'place', label: 'Place', tip: 'Leaderboard place (top-heavy), relative to the average player', fmt: (v) => v.toFixed(2) },
   { id: 'size', label: 'Size', tip: 'Share of the leader’s mass, relative to the average player', fmt: (v) => v.toFixed(2) },
   { id: 'pops', label: 'Virus pops', tip: 'Viruses popped per bot (first life)', fmt: (v) => v.toFixed(2) },
@@ -247,7 +247,7 @@ function renderResults(): void {
   const pct = (v: number) => `${((v / hi) * 100).toFixed(1)}%`;
   el.innerHTML = `
     <table class="cmp">
-      <tr><th></th><th>Strategy</th><th class="barh">Score <span class="hint">(bar ± typical error)</span></th><th data-tip="**Against the leader**\nScore ÷ the leader’s score, game by game, ± typical error.\n**z** = how many typical errors away from 1.0: above 2 is more than luck.">vs #1</th><th data-tip="**Time alive**">Alive</th><th data-tip="**Leaderboard place**\n100 = always 1st, 50 = always 2nd">Place</th><th data-tip="**Size**\nShare of the leader’s mass">Size</th><th data-tip="**Virus pops**\nViruses popped per bot, in its first life">Pops</th></tr>
+      <tr><th></th><th>Strategy</th><th class="barh">Score <span class="hint">(bar ± typical error)</span></th><th data-tip="**Against the leader**\nScore ÷ the leader’s score, game by game, ± typical error.\n**z** = how many typical errors away from 1.0: above 2 is more than luck.">vs #1</th><th data-tip="**Life**\nLog mass over the game, 0 once eaten">Life</th><th data-tip="**Leaderboard place**\n100 = always 1st, 50 = always 2nd">Place</th><th data-tip="**Size**\nShare of the leader’s mass">Size</th><th data-tip="**Virus pops**\nViruses popped per bot, in its first life">Pops</th></tr>
       ${rows.map((r, i) => {
         const [pm, ps] = i ? paired(r.n) : [1, 0];
         const z = ps > 0 ? Math.abs(1 - pm) / ps : 0;

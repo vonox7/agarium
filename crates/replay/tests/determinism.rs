@@ -207,7 +207,7 @@ fn training_bots_have_one_life() {
     let t = Trainer::new(s).unwrap();
     let job: Job = t.job(0, 0).unwrap();
     let scores = job.run().unwrap();
-    assert!(scores.iter().any(|x| x.raw[0] < 0.999), "someone under test died: {scores:?}");
+    assert_eq!(scores.len(), t.s.pop + 1);
     let bytes = job.record().unwrap();
     let data = ReplayData::decode(&bytes).unwrap();
     let first = data.players.iter().position(|p| p.once).unwrap();

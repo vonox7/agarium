@@ -129,6 +129,8 @@ export interface TrainGen {
   agree: number | null;
   /** Size of the trial changes this generation. */
   sigma: number;
+  /** Share of the step direction that is signal, not luck (0..1; the step was scaled by it). Null: unknown (older runs). */
+  signal: number | null;
 }
 
 export interface TrainState {

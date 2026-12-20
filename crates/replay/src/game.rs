@@ -125,6 +125,26 @@ impl Match {
         self.recorder.set_once(i);
     }
 
+    /// Every living bot thinks now and its cursor already points where it
+    /// wants (for a game continued from a copied world, so no bot first
+    /// steers toward a stale or default target).
+    pub fn think_all(&mut self) {
+        for (i, agent) in self.agents.iter_mut().enumerate() {
+            let Some(agent) = agent else { continue };
+            let pl = &self.world.players[i];
+            if !pl.alive {
+                continue;
+            }
+            let a = agent.think(&self.world.observe(i));
+            let half = self.world.view_half(i);
+            let mut want = a.target() - pl.center;
+            want.x = want.x.clamp(-half.x, half.x);
+            want.y = want.y.clamp(-half.y, half.y);
+            self.cursors[i] = Cursor { off: want, intent: a, split: a.split, eject: a.eject, ..Cursor::default() };
+            self.actions[i] = Action::toward(pl.center + want);
+        }
+    }
+
     pub fn set_action(&mut self, player: usize, a: Action) {
         self.actions[player] = a;
     }

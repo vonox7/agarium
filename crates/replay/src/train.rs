@@ -40,8 +40,8 @@ use bots::{Gene, Spec};
 use sim::{Config, Rng, World};
 use std::fmt::Write;
 
-/// One candidate's result: (alive, place, size), both relative to the
-/// opponents' average (`rel`) and as raw values (`raw`).
+/// One candidate's result: (life, place, size), both relative to the
+/// opponents' average (`rel`) and as raw values (`raw`). See [`Scorer`].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Score {
     pub rel: [f64; 3],
@@ -61,9 +61,19 @@ impl Score {
     }
 }
 
-/// Running per-player sums of the three score parts.
+/// Running per-player sums of the score parts, sampled every second:
+/// * **life**: ln(1 + mass / 10), averaged over the whole game, 0 from the
+///   first death on. It joins staying alive and growing: dying early costs
+///   every second left, and survivors still differ by how big they got. (It
+///   replaced "time alive", the same 1.0 for most bots: 80-90% of the tuned
+///   radar and coward candidates live the whole game, so it told nothing.)
+/// * **place**: leaderboard place, top-heavy (1st 1, 2nd 1/2, 3rd 1/3...).
+/// * **size**: mass as a share of the leader's.
+///
+/// Time alive is still kept, for display ([`Scorer::alive`]).
 pub struct Scorer {
-    sums: Vec<[f64; 3]>,
+    /// life, place, size, time alive.
+    sums: Vec<[f64; 4]>,
     samples: u32,
     /// Samples counted for place and size (those after `from_tick`).
     late: u32,
@@ -74,10 +84,10 @@ pub struct Scorer {
 
 impl Scorer {
     pub fn new(players: usize, tick_rate: u32) -> Self {
-        Scorer { sums: vec![[0.0; 3]; players], samples: 0, late: 0, from_tick: 0, every: tick_rate.max(1), order: Vec::new() }
+        Scorer { sums: vec![[0.0; 4]; players], samples: 0, late: 0, from_tick: 0, every: tick_rate.max(1), order: Vec::new() }
     }
     /// Place and size only from the last `last_secs` seconds of a game of
-    /// `ticks` ticks (0 = the whole game); time alive always counts the whole game.
+    /// `ticks` ticks (0 = the whole game); life always counts the whole game.
     pub fn tail(players: usize, tick_rate: u32, ticks: u32, last_secs: f64) -> Self {
         let mut s = Scorer::new(players, tick_rate);
         if last_secs > 0.0 {
@@ -103,18 +113,23 @@ impl Scorer {
                 continue;
             }
             let s = &mut self.sums[i];
-            s[0] += 1.0;
+            s[0] += (1.0 + mass as f64 / 10.0).ln();
+            s[3] += 1.0;
             if late {
                 s[1] += 1.0 / (rank + 1) as f64;
                 s[2] += mass as f64 / top;
             }
         }
     }
-    /// Raw averages for player `i`.
+    /// Raw averages for player `i`: life, place, size.
     pub fn raw(&self, i: usize) -> [f64; 3] {
         let (n, late) = (self.samples.max(1) as f64, self.late.max(1) as f64);
         let s = self.sums[i];
         [s[0] / n, s[1] / late, s[2] / late]
+    }
+    /// Share of the game player `i` was alive on its first life.
+    pub fn alive(&self, i: usize) -> f64 {
+        self.sums[i][3] / self.samples.max(1) as f64
     }
 }
 
@@ -141,6 +156,9 @@ pub struct Settings {
     pub block: usize,
     /// Rank candidates within each game before averaging (robust to lucky games).
     pub game_ranks: bool,
+    /// Scale each step by the share of its direction that is signal, not game
+    /// luck (see [`GenStats::signal`]).
+    pub shrink: bool,
     /// Place and size count only the last this many seconds of each game (0 = all of it).
     pub last_secs: f64,
     pub weights: [f64; 3],
@@ -185,8 +203,10 @@ impl Settings {
             lr: get(&kv, "lr", match base.kind.as_str() { "neural" => 0.004, "radar" => 0.03, _ => 0.015 })?,
             block: get(&kv, "block", 0usize)?,
             game_ranks: get(&kv, "game_ranks", 1u8)? != 0,
+            shrink: get(&kv, "shrink", 1u8)? != 0,
             last_secs: get(&kv, "last_secs", 0.0f64)?.max(0.0),
-            weights: [w("w_alive")?, w("w_place")?, w("w_size")?],
+            // "w_alive": the first part's old name (it was time alive).
+            weights: [if kv.contains_key("w_life") { w("w_life")? } else { w("w_alive")? }, w("w_place")?, w("w_size")?],
             random: get(&kv, "random", 0u8)? != 0,
             text: text.to_string(),
             base,
@@ -364,6 +384,11 @@ pub struct GenStats {
     pub agree: f64,
     /// Size of the trial changes this generation.
     pub sigma: f32,
+    /// Share of the step direction that is signal rather than game luck,
+    /// 0..1, estimated from how much the games' own directions differ (each
+    /// game gives one; the step follows their average). The step was scaled
+    /// by it (with `shrink`). NaN if unknown (older runs).
+    pub signal: f64,
 }
 
 pub struct Trainer {
@@ -636,6 +661,21 @@ impl Trainer {
         } else {
             f64::NAN
         };
+        // Signal share: the step follows the average of the games' directions
+        // g_i. Its expected squared length = signal power + noise power, the
+        // noise power = their spread / games. Keeping the signal's share
+        // (positive-part James-Stein) makes a step of pure luck about 0.
+        // The direction is linear in the games only when ranked per game.
+        let signal = if all.len() >= 2 && self.s.game_ranks {
+            let per: Vec<Vec<f32>> = all.iter().map(|g| self.direction(std::slice::from_ref(g))).collect();
+            let ng = per.len() as f64;
+            let norm2: f64 = grad.iter().map(|x| (*x as f64).powi(2)).sum();
+            let spread: f64 = per.iter().map(|g| g.iter().zip(&grad).map(|(a, b)| ((a - b) as f64).powi(2)).sum::<f64>()).sum::<f64>() / (ng - 1.0);
+            if norm2 > 0.0 { (1.0 - spread / ng / norm2).max(0.0) } else { 0.0 }
+        } else {
+            f64::NAN
+        };
+        let scale = if self.s.shrink && signal.is_finite() { signal as f32 } else { 1.0 };
         let old = self.theta.clone();
         let train = self.trainable(self.generation);
         let dims = if self.s.block > 0 && self.s.block < train.len() { self.s.block } else { 0 };
@@ -646,7 +686,7 @@ impl Trainer {
                 *m = 0.8 * *m + 0.2 * g;
             }
             let len = self.m.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-9);
-            let k = self.s.lr * (dims as f32).sqrt() / len;
+            let k = scale * self.s.lr * (dims as f32).sqrt() / len;
             for (t, m) in self.theta.iter_mut().zip(&self.m) {
                 *t = (*t + k * m).clamp(0.0, 1.0);
             }
@@ -657,7 +697,7 @@ impl Trainer {
             for &j in &train {
                 self.m[j] = B1 * self.m[j] + (1.0 - B1) * grad[j];
                 self.v[j] = B2 * self.v[j] + (1.0 - B2) * grad[j] * grad[j];
-                let step = self.s.lr * (self.m[j] / c1) / ((self.v[j] / c2).sqrt() + 1e-8);
+                let step = scale * self.s.lr * (self.m[j] / c1) / ((self.v[j] / c2).sqrt() + 1e-8);
                 self.theta[j] = (self.theta[j] + step).clamp(0.0, 1.0);
             }
         }
@@ -685,6 +725,7 @@ impl Trainer {
             active: self.active.clone(),
             agree,
             sigma: self.sigma,
+            signal,
         });
         self.generation += 1;
     }
@@ -806,7 +847,7 @@ impl Trainer {
         for h in &self.history {
             let _ = writeln!(
                 o,
-                "h {} {} {} {} {} | {} | {} | {} | {} | {} | {} {}",
+                "h {} {} {} {} {} | {} | {} | {} | {} | {} | {} {} {}",
                 sc(&h.center),
                 sc(&h.best),
                 sc(&h.mean),
@@ -818,7 +859,8 @@ impl Trainer {
                 f64s(&h.totals),
                 units(&h.active),
                 h.agree,
-                h.sigma
+                h.sigma,
+                h.signal
             );
         }
         o
@@ -911,6 +953,7 @@ impl Trainer {
                         },
                         agree: parts.get(6).and_then(|p| p.split_whitespace().next()?.parse().ok()).unwrap_or(f64::NAN),
                         sigma: parts.get(6).and_then(|p| p.split_whitespace().nth(1)?.parse().ok()).unwrap_or(tr.s.sigma),
+                        signal: parts.get(6).and_then(|p| p.split_whitespace().nth(2)?.parse().ok()).unwrap_or(f64::NAN),
                     });
                 }
                 _ => {}
@@ -992,7 +1035,7 @@ impl Trainer {
         for (i, h) in self.history.iter().enumerate() {
             let _ = write!(
                 j,
-                "{}{{\"center\":{},\"best\":{},\"mean\":{},\"worst\":{},\"start\":{},\"t\":[{},{},{},{},{}],\"step\":{},\"champ\":[{}],\"totals\":[{}],\"active\":[{}],\"agree\":{},\"sigma\":{}}}",
+                "{}{{\"center\":{},\"best\":{},\"mean\":{},\"worst\":{},\"start\":{},\"t\":[{},{},{},{},{}],\"step\":{},\"champ\":[{}],\"totals\":[{}],\"active\":[{}],\"agree\":{},\"sigma\":{},\"signal\":{}}}",
                 if i > 0 { "," } else { "" },
                 sc(&h.center),
                 sc(&h.best),
@@ -1009,7 +1052,8 @@ impl Trainer {
                 h.totals.iter().map(|&v| f(v)).collect::<Vec<_>>().join(","),
                 bools(&h.active),
                 f(h.agree),
-                f(h.sigma as f64)
+                f(h.sigma as f64),
+                f(h.signal)
             );
         }
         j.push_str("]}");

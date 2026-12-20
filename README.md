@@ -129,7 +129,7 @@ so there is no backpropagation; the gradient is *estimated* from games instead:
   and the unchanged starting bot all play the same games, one game per worker. Bots under test are about 25% of
   each game (2 copies per candidate for field bots, 1 for the nets); the other 75% are the normal default mix,
   so the bot does not mostly learn to beat near-copies of itself.
-* **Score**: time alive, leaderboard place (top-heavy: 1st counts 1, 2nd ½, 3rd ⅓…) and size (share of the
+* **Score**: life (ln(1 + mass/10) averaged over the whole game, 0 from the first death on; it replaced time alive, which was 1.0 for 80-90% of radar and coward candidates), leaderboard place (top-heavy: 1st counts 1, 2nd ½, 3rd ⅓…) and size (share of the
   leader's mass), each divided by the opponents' average and mixed by adjustable weights. **Only the first life
   counts**: bots under test never respawn (dying is final, every part is 0 from then on), and opponents, who do
   respawn so the map stays full, stop scoring when first eaten. (With respawns, time alive was ~98% for everyone
@@ -147,6 +147,15 @@ so there is no backpropagation; the gradient is *estimated* from games instead:
   softmax-weighted blend. The same weights judge every direction, and the blend makes the direction change smoothly
   with every weight. (The first design summed sectors into x/y through tanh units, which saturated: the direction
   snapped to compass points, weight changes did nothing, and training only made it worse.)
+
+**Signal-scaled steps**: every game gives its own direction; the step follows their average. Its signal share
+(1 - spread of the games' directions / games / squared length of the average, at least 0: positive-part
+James-Stein) scales each step, so a generation that is mostly luck barely moves the bot (`shrink = 0` turns it off).
+Typical shares: neural ~0.5, radar ~0.4, coward ~0.25, hunter often 0. The lab's *signal* shows it.
+
+**Trend**: one test has about ±0.05 of luck while training gains ~1% per 5 generations, so the test line alone looks
+random. The chart draws a trend: a local linear fit at every generation, each test weighted by 1/se² and by closeness
+(Gaussian, lastGen/6 generations, 8..40), with its own ±2 standard errors and slope; it restarts after going back.
 
 **Measuring progress**: before the first generation (the *baseline*) and every 5 generations (and on pause),
 the current bot and the run's unchanged starting bot, 20 of each (one life each), play 24 fresh games (seeds never used in

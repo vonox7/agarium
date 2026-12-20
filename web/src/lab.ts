@@ -23,13 +23,13 @@ export interface LabHooks {
 /** The project's repository: where "propose" opens a pull request. */
 const REPO = 'vonox7/agarium';
 const BUILTIN = ['hunter', 'farmer', 'coward', 'tracker', 'neural', 'radar'];
-const PARTS = ['Time alive', 'Leaderboard place', 'Size'];
+const PARTS = ['Life', 'Leaderboard place', 'Size'];
 const PART_TIPS = [
-  '**Time alive**\nShare of the game until the bot is first eaten.\nBots under test never respawn: dying is final, and every part counts 0 from then on.',
+  '**Life**\nHow big the bot was over the whole game, on a log scale (ln(1 + mass/10), sampled every second), and 0 from the moment it is first eaten: dying early costs every second left, and survivors still differ by how big they got.\nBots under test never respawn: dying is final, and every part counts 0 from then on.\n(It replaced time alive, which was the same for most bots: they live the whole game.)',
   '**Leaderboard place**\nSampled every second, top-heavy: 1st place counts 1, 2nd ½, 3rd ⅓, 10th 1/10…\nBeing on top is worth far more than being 20th.\nShown as the typical place that average stands for (lower = better).',
   '**Size**\nMass as a share of the current leader’s mass, sampled every second: 100% = it is the leader.',
 ];
-const C = { test: '#ffd24f', good: '#5ee08a', grid: 'rgba(120,150,220,.14)' };
+const C = { test: '#ffd24f', good: '#5ee08a', grid: 'rgba(120,150,220,.14)', trend: '#6ee7ff' };
 /** Roll back when the current bot's tests are this many combined standard errors below the best bot's (see maybeRevert). */
 const REVERT_Z = 2.5;
 /** A run's fixed shape: center + 12 pairs of trial changes (24 for nets), 2-minute games.
@@ -276,7 +276,7 @@ function settingsText(): string {
     `minutes = ${MINUTES}`,
     `gens = 0`,
     `seed = ${Math.floor(Math.random() * 1e9)}`,
-    `w_alive = ${prefs.w[0]}`,
+    `w_life = ${prefs.w[0]}`,
     `w_place = ${prefs.w[1]}`,
     `w_size = ${prefs.w[2]}`,
     `random = ${prefs.random ? 1 : 0}`,
@@ -456,11 +456,17 @@ function syncForm(): void {
   H.status(card);
 }
 
-const SIGNAL_TIP = '**Signal**\nEach generation, the games are split in two halves, and each half gives its own direction for the next step. Signal = how much they agree (1 = the same, 0 = unrelated), averaged over the last 5 generations.\nNear 0 = the steps follow game luck, not a real improvement: training is not getting anywhere.';
+const SIGNAL_TIP = '**Signal**\nEvery game of a generation gives its own direction for the next step; the step follows their average. Signal = the share of that average that is real, not game luck, judged by how much the games disagree (1 = all signal, 0 = all luck), averaged over the last 5 generations.\n**Each step is scaled by it**: when a generation is mostly luck, the bot barely moves instead of wandering off.';
 
-/** How much recent generations' game halves agreed on the direction, or null. */
+/** Recent generations' signal share (older runs: how much their game halves agreed), or null. */
 function signal(): { a: number; label: string; cls: string } | null {
-  const xs = (state?.history ?? []).slice(-5).map((h) => h.agree).filter((v): v is number => v != null);
+  const recent = (state?.history ?? []).slice(-5);
+  const share = recent.map((h) => h.signal).filter((v): v is number => v != null);
+  if (share.length && state) {
+    const a = share.reduce((p, v) => p + v, 0) / share.length;
+    return a >= 0.4 ? { a, label: 'clear', cls: 'up' } : a >= 0.15 ? { a, label: 'weak', cls: '' } : { a, label: 'mostly luck', cls: 'down' };
+  }
+  const xs = recent.map((h) => h.agree).filter((v): v is number => v != null);
   if (!xs.length || !state) return null;
   const a = xs.reduce((p, v) => p + v, 0) / xs.length;
   return a >= state.agreeHigh ? { a, label: 'clear', cls: 'up' } : a >= state.agreeLow ? { a, label: 'weak', cls: '' } : { a, label: 'mostly luck', cls: 'down' };
@@ -492,6 +498,73 @@ function statusHtml(): string {
 // the test shows 1.3x.)
 
 const testAt = (gen: number): Test | undefined => tests.find((t) => t.gen === gen);
+
+// ---- trend ------------------------------------------------------------------------
+//
+// One test has about ±0.05 of luck, while training gains ~1% per 5 generations,
+// so test to test the line mostly shows luck. The trend pools neighboring tests:
+// a local linear fit at every generation, each test weighted by its own ±
+// (1 / se²) and by closeness (Gaussian, `trendWidth` generations). Its ± is the
+// fit's own standard error. Going back to an earlier bot starts a new segment
+// from that bot's test.
+
+interface TrendPt { g: number; v: number; se: number }
+interface TrendFit { v: number; se: number; slope: number; slopeSe: number }
+const trendWidth = (): number => Math.max(8, Math.min(40, lastGen() / 6));
+
+/** Segments of tests between rollbacks; a segment after a rollback starts at the bot it went back to. */
+function trendSegments(): TrendPt[][] {
+  const segs: TrendPt[][] = [[]];
+  for (const t of tests) {
+    segs.at(-1)!.push({ g: t.gen, v: level(t), se: Math.max(t.se, 1e-3) });
+    const back = t.revertedTo != null ? testAt(t.revertedTo) : undefined;
+    if (back) segs.push([{ g: t.gen, v: level(back), se: Math.max(back.se, 1e-3) }]);
+  }
+  return segs.filter((s) => s.length > 0);
+}
+
+/** Local linear fit of `pts` at generation `x` (local mean with one point in reach). */
+function fitAt(pts: TrendPt[], x: number, width: number): TrendFit | null {
+  let s0 = 0, s1 = 0, s2 = 0;
+  const w = pts.map((p) => {
+    const d = (p.g - x) / width;
+    const k = Math.exp(-0.5 * d * d) / (p.se * p.se);
+    s0 += k; s1 += k * (p.g - x); s2 += k * (p.g - x) ** 2;
+    return k;
+  });
+  if (s0 <= 0) return null;
+  const det = s0 * s2 - s1 * s1;
+  let v = 0, varV = 0, slope = 0, varS = 0;
+  if (pts.length >= 2 && det > 1e-9 * s0 * s2) {
+    pts.forEach((p, i) => {
+      const d = p.g - x;
+      const l = (w[i] * (s2 - s1 * d)) / det;
+      const m = (w[i] * (s0 * d - s1)) / det;
+      v += l * p.v; varV += l * l * p.se * p.se;
+      slope += m * p.v; varS += m * m * p.se * p.se;
+    });
+  } else {
+    pts.forEach((p, i) => { const l = w[i] / s0; v += l * p.v; varV += l * l * p.se * p.se; });
+    varS = NaN;
+  }
+  return { v, se: Math.sqrt(varV), slope, slopeSe: Math.sqrt(varS) };
+}
+
+/** The trend at generation g (in the segment that covers it), or null. */
+function trendAt(g: number): TrendFit | null {
+  const seg = trendSegments().filter((s) => s[0].g <= g && s.length >= 1).at(-1);
+  if (!seg || seg.length < 2 || g > seg.at(-1)!.g) return null;
+  return fitAt(seg, g, trendWidth());
+}
+
+/** "Trend 1.07× ± 0.02 · +0.8% per 10 generations ± 0.6" for the latest test, or ''. */
+function trendText(): string {
+  const t = latest();
+  const f = t ? trendAt(t.gen) : null;
+  if (!f) return '';
+  const per10 = (f.slope * 10 * 100).toFixed(1), se10 = (2 * f.slopeSe * 10 * 100).toFixed(1);
+  return `Trend now ${f.v.toFixed(2)}× ± ${(2 * f.se).toFixed(2)}${Number.isFinite(f.slopeSe) ? ` · ${f.slope >= 0 ? '+' : ''}${per10}% per 10 generations ± ${se10}` : ''}`;
+}
 
 // ---- charts ---------------------------------------------------------------
 
@@ -603,15 +676,42 @@ function drawScore(): void {
       x.beginPath(); x.arc(px(t.gen) + dx, y, 1.8, 0, Math.PI * 2); x.fill();
     });
   }
-  // Tests: the progress line, with ±2 standard errors. After a rollback the
-  // line drops back (dashed) to the bot training went back to.
-  x.lineWidth = 3;
+  // The trend (see trendAt): the main read, with ±2 standard errors.
+  for (const seg of trendSegments()) {
+    if (seg.length < 2) continue;
+    const a = seg[0].g, b = seg.at(-1)!.g;
+    const fits: [number, TrendFit][] = [];
+    for (let k = 0; k <= 40; k++) {
+      const g = a + ((b - a) * k) / 40;
+      const f = fitAt(seg, g, trendWidth());
+      if (f) fits.push([g, f]);
+    }
+    x.fillStyle = 'rgba(110,231,255,.16)';
+    x.beginPath();
+    fits.forEach(([g, f], i) => (i ? x.lineTo(px(g), py(f.v + 2 * f.se)) : x.moveTo(px(g), py(f.v + 2 * f.se))));
+    for (const [g, f] of [...fits].reverse()) x.lineTo(px(g), py(f.v - 2 * f.se));
+    x.closePath(); x.fill();
+    x.strokeStyle = C.trend; x.lineWidth = 2.5;
+    x.beginPath();
+    fits.forEach(([g, f], i) => (i ? x.lineTo(px(g), py(f.v)) : x.moveTo(px(g), py(f.v))));
+    x.stroke();
+  }
+  const tt = trendText();
+  if (tt) {
+    x.textAlign = 'left';
+    x.fillStyle = C.trend;
+    x.fillText(tt, PAD.l + 8, PAD.t + (d0 != null ? 28 : 12));
+  }
+  // Tests: each with ±2 standard errors, joined thinly (test to test is mostly
+  // luck). After a rollback the line drops back (dashed) to the bot training
+  // went back to.
+  x.lineWidth = 1.2;
   tests.forEach((t, i) => {
     const prev = tests[i - 1];
     if (!prev) return;
     const to = prev.revertedTo != null ? testAt(prev.revertedTo) : undefined;
     const from = to ? level(to) : prev.ratio;
-    x.strokeStyle = C.test;
+    x.strokeStyle = 'rgba(255,210,79,.55)';
     x.beginPath(); x.moveTo(px(prev.gen), py(from)); x.lineTo(px(t.gen), py(t.ratio)); x.stroke();
   });
   for (const t of tests) {
@@ -659,11 +759,14 @@ function genTip(g: number): string {
     }
     if (t.revertedTo != null) lines.push(`Clearly worse than the best bot so far, so training **went back** to ${t.revertedTo ? `the bot of generation ${t.revertedTo}` : 'the starting bot'}.`);
   } else if (g > 0) lines.push(`Not tested (every ${TEST_EVERY} generations).`);
+  const tr = trendAt(g);
+  if (tr) lines.push(`**Trend** here: ${tr.v.toFixed(2)}× ± ${(2 * tr.se).toFixed(2)} (neighboring tests pooled; a single test is mostly luck)`);
   const d = refDist(botAfter(g));
   if (d != null) lines.push(`Its settings are **${distPct(d)}** of their range away from the built-in's (the random start: ${distPct(refDist(state!.start)!)}).`);
   const h = state!.history[g - 1];
   if (h) {
     lines.push(`It moved ${(h.step * 100).toFixed(2)}% of the gene ranges after this generation.`);
+    if (h.signal != null) lines.push(`Signal: **${(h.signal * 100).toFixed(0)}%** of its step direction was real, not luck; the step was scaled by that.`);
     if (h.agree != null) lines.push(`Its two game halves agreed on the direction: ${h.agree.toFixed(2)} (1 = same, 0 = luck) · trial size ${h.sigma.toFixed(3)}`);
     lines.push('**Click** for the details and its games.');
   }
@@ -903,8 +1006,9 @@ function renderGen(): void {
   const t = [...tests].reverse().find((o) => o.gen <= gen && o.gen > 0);
   let table = `<p class="hint">Not tested yet: tests run every ${TEST_EVERY} generations.</p>`;
   if (t?.cur && t.start && t.part) {
-    const raw = (k: number, v: number) => (k === 1 ? placeOf(v) : `${(v * 100).toFixed(0)}%`);
-    const label = ['Time alive', 'Leaderboard place (typical)', 'Size (share of the leader)'];
+    // Life: shown as the typical mass it stands for (10 · (e^life − 1), 0 once eaten).
+    const raw = (k: number, v: number) => (k === 0 ? `mass ${Math.round(10 * (Math.exp(v) - 1))}` : k === 1 ? placeOf(v) : `${(v * 100).toFixed(0)}%`);
+    const label = ['Life (log mass over the game)', 'Leaderboard place (typical)', 'Size (share of the leader)'];
     const rows = PARTS.map((_, k) => `<tr><td data-tip="${esc(PART_TIPS[k])}"><span class="tt">${label[k]}</span> <span class="hint">weight ${state!.weights[k]}</span></td>
       <td>${raw(k, t.start![k])}</td><td>${raw(k, t.cur![k])}</td><td class="${t.part![k] >= 1 ? 'up' : 'down'}">${pct(t.part![k])}</td></tr>`).join('');
     table = `<table class="labparts"><tr><th></th><th>${state.random ? `Built-in ${esc(state.label)}` : 'Starting bot'}</th><th>Current bot</th><th>Change</th></tr>${rows}
@@ -1100,7 +1204,7 @@ function openPR(): void {
     `# Tuned ${test.base}, trained in the Agarium training lab (evolution strategy).`,
     `# Started from ${state.random ? 'random weights' : `the built-in ${test.base}`}; ${test.gen} generations of ${state.games} games each.`,
     `# Test: ${test.ratio.toFixed(3)}x +- ${test.se.toFixed(3)} the previous built-in ${test.base} over ${test.games} fresh 2-minute games (z = ${test.z.toFixed(1)}).`,
-    '# Score: time alive + leaderboard place (1st 1, 2nd 1/2...) + size, each relative to the average player.',
+    '# Score: life (log mass over the game, 0 once eaten) + leaderboard place (1st 1, 2nd 1/2...) + size, each relative to the average player.',
     '# The newest file in this folder replaces the built-in genome; see crates/bots/presets/README.md.',
   ].join('\n');
   const body = `${header}\n${test.text.replace(/^# Agarium genome\n/, '')}`;
