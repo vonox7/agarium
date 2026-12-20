@@ -13,7 +13,7 @@
 const COLORS: Record<string, string> = {
   food: '#96c8ff', prey: '#ffd24f', danger: '#ff5e7a', threat: '#ff5e7a',
   virus: '#55e37a', obstacle: '#55e37a', wall: '#8f7bff', hide: '#4fd1ff', decision: '#ffffff',
-  hunter: '#f0525c', farmer: '#f08a34', coward: '#3e9cf0', tracker: '#c9925a', neural: '#a66cf5', radar: '#e8559e', sidestep: '#ffa94d',
+  hunter: '#f0525c', farmer: '#f08a34', coward: '#3e9cf0', pursuit: '#56cadd', tracker: '#c9925a', neural: '#a66cf5', radar: '#e8559e', sidestep: '#ffa94d',
   field: '#2fbfae', random: '#8e97ab', human: '#ffc83d', safe: '#9fb0d8', threatened: '#ff6b81',
 };
 
@@ -26,6 +26,7 @@ const COLORS: Record<string, string> = {
 const ALGORITHM: Record<string, string> = {
   human: '{human}\nYou, steering with the mouse.',
   field: 'Adds up weighted pulls ({food}, {prey}, {danger}, {wall}…) and moves along the sum.\nStrategies = different weights: {hunter}, {farmer}, {coward}.',
+  pursuit: 'Checks **16 directions** for food and compares arrival times with nearby threats. It favors routes where it can get there first and risks less of its mass.',
   tracker: 'The {hunter}’s steering field, plus **motion**: it remembers where every cell was at its last look, so it knows how they move.\nIt judges threats and prey **where they will be** (`lookahead`), fears a threat more while it comes closer and less while it moves away (`approach`), and splits where the prey is going.\nWith both genes at 0 it plays exactly like the hunter.',
   neural: 'A tiny neural net that decides **how much each pull counts**: {food}, {danger}, {prey}, {virus}, {wall}, {hide}, {sidestep} (across the danger, toward open space).\nIt reads only facts that don’t depend on direction (how strong each pull is, how they line up, whether a threat or prey is in split reach, whether a split would land), so it behaves the same whichever way it faces: **17 inputs → 6 → 7 gains + split**. A split always goes for the best prey.',
   radar: 'A neural net that sees the screen as **8 directions × 4 senses**: {food}, {threat}, {prey}, {obstacle}.\nOne small net scores **each direction** from what is ahead, beside and behind it; the bot goes the way of the best scores. It splits when a split would land, at the best prey.',

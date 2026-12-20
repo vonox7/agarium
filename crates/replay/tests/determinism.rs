@@ -5,7 +5,7 @@ use sim::Config;
 
 #[test]
 fn replay_resimulates_exactly() {
-    let roster = bots::parse_roster("hunter:20,farmer:20,coward:10,neural:10,random:10").unwrap();
+    let roster = bots::parse_roster("hunter:20,farmer:15,coward:10,neural:10,random:10,pursuit:5").unwrap();
     let mut m = Match::with_bots(Config::default(), 42, &roster, Some("human"), 3);
     for t in 0..1500u32 {
         // Scripted "human" input including splits and ejects.
@@ -19,6 +19,8 @@ fn replay_resimulates_exactly() {
     let bytes = m.replay_bytes();
     let data = ReplayData::decode(&bytes).unwrap();
     assert_eq!(data.players.len(), 71);
+    assert_eq!(data.players[70].kind, "pursuit");
+    assert_eq!(data.players[70].genome, roster[69].genome);
     assert_eq!(data.players[1].genome, roster[0].genome);
     let mut sim = ReplaySim::new(&data);
     let mut an = Analyzer::new(&data.players, data.cfg.tick_rate);

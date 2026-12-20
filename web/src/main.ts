@@ -268,6 +268,7 @@ const botsOff = new Set<string>(((): string[] => { try { return JSON.parse(local
 
 const GROUPS: [string, string, (kind: string) => boolean][] = [
   ['field', 'field', (k) => k === 'field'],
+  ['pursuit', 'pursuit', (k) => k === 'pursuit'],
   ['motion', 'tracker', (k) => k === 'tracker'],
   ['nets', 'neural', (k) => k === 'neural' || k === 'radar'],
   ['baseline', 'baseline', (k) => k === 'random'],
@@ -284,7 +285,7 @@ function renderBotPick(): void {
   $('#botPick').innerHTML = html.join('');
   for (const b of document.querySelectorAll<HTMLElement>('#botPick [data-algo]')) {
     const a = b.dataset.algo!;
-    const what = a === 'field' || a === 'tracker' ? algorithmTip(a)
+    const what = a === 'field' || a === 'tracker' || a === 'pursuit' ? algorithmTip(a)
       : a === 'neural' ? '**Algorithms:** {neural} and {radar}\nTwo small neural nets.'
       : a === 'mine' ? '**My strategies**\nBots you trained or imported in the Training lab.'
       : '**Baseline**\n{random}: moves at random. Any real strategy must beat it.';

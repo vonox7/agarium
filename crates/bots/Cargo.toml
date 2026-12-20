@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 sim.workspace = true
+libm.workspace = true
 
 [lib]
 name = "bots"

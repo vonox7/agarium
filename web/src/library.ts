@@ -64,7 +64,7 @@ export function genomeText(name: string, kind: string, genome: number[]): string
 }
 
 /** Built-in strategy names (cannot be reused). */
-const RESERVED = new Set(['hunter', 'farmer', 'coward', 'tracker', 'neural', 'radar', 'random', 'field', 'glutton', 'start', 'human']);
+const RESERVED = new Set(['hunter', 'farmer', 'coward', 'tracker', 'pursuit', 'neural', 'radar', 'random', 'field', 'glutton', 'start', 'human']);
 
 export function nameProblem(name: string): string | null {
   if (!/^[a-z0-9_-]{1,24}$/.test(name)) return 'Use 1–24 lowercase letters, digits, - or _.';
@@ -127,7 +127,7 @@ export function decodeShare(hash: string): { name: string; kind: string; genome:
 
 const FIXED: Record<string, string> = {
   human: '#ffc83d', hunter: '#f0525c', farmer: '#f08a34', glutton: '#f08a34', coward: '#3e9cf0', neural: '#a66cf5',
-  tracker: '#c9925a', radar: '#e8559e', field: '#2fbfae', random: '#737d92', start: '#e6ecf8',
+  pursuit: '#56cadd', tracker: '#c9925a', radar: '#e8559e', field: '#2fbfae', random: '#737d92', start: '#e6ecf8',
 };
 
 export function strategyCss(name: string): string {

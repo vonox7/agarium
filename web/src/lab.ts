@@ -22,7 +22,7 @@ export interface LabHooks {
 
 /** The project's repository: where "propose" opens a pull request. */
 const REPO = 'vonox7/agarium';
-const BUILTIN = ['hunter', 'farmer', 'coward', 'tracker', 'neural', 'radar'];
+const BUILTIN = ['hunter', 'farmer', 'coward', 'tracker', 'pursuit', 'neural', 'radar'];
 const PARTS = ['Life', 'Leaderboard place', 'Size'];
 const PART_TIPS = [
   '**Life**\nHow big the bot was over the whole game, on a log scale (ln(1 + mass/10), sampled every second), and 0 from the moment it is first eaten: dying early costs every second left, and survivors still differ by how big they got.\nBots under test never respawn: dying is final, and every part counts 0 from then on.\n(It replaced time alive, which was the same for most bots: they live the whole game.)',
@@ -264,14 +264,14 @@ function renderFrom(): void {
 }
 
 function kindOf(name: string): string {
-  return BUILTIN.includes(name) ? (name === 'neural' || name === 'radar' || name === 'tracker' ? name : 'field') : (strategies().find((m) => m.name === name)?.kind ?? 'field');
+  return BUILTIN.includes(name) ? (name === 'neural' || name === 'radar' || name === 'tracker' || name === 'pursuit' ? name : 'field') : (strategies().find((m) => m.name === name)?.kind ?? 'field');
 }
 
 function settingsText(): string {
   return [
     `from = ${prefs.from}`,
     // Nets have ~100+ weights: more pairs for a usable direction estimate.
-    `pairs = ${kindOf(prefs.from) === 'field' || kindOf(prefs.from) === 'tracker' ? PAIRS : PAIRS * 2}`,
+    `pairs = ${['neural', 'radar'].includes(kindOf(prefs.from)) ? PAIRS * 2 : PAIRS}`,
     `games = ${Math.max(4, Math.min(12, prefs.workers))}`,
     `minutes = ${MINUTES}`,
     `gens = 0`,

@@ -308,7 +308,14 @@ export interface BrainRadar {
   na: number;
 }
 
-export type Brain = BrainNet | BrainField | BrainRadar;
+export interface BrainPursuit {
+  type: 'pursuit';
+  dir: [number, number];
+  lead: number;
+  split: boolean;
+}
+
+export type Brain = BrainPursuit | BrainNet | BrainField | BrainRadar;
 
 export interface ReportActions {
   follow: (id: number) => void;

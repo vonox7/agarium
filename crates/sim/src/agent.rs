@@ -85,10 +85,15 @@ impl<'a> Observation<'a> {
         b.kind == Kind::Cell && b.owner == self.me
     }
     /// Every other body (cells, ejected mass, viruses) at least partly in view.
-    pub fn for_each_body(&self, mut f: impl FnMut(&'a Body)) {
+    pub fn for_each_body(&self, f: impl FnMut(&'a Body)) {
+        self.for_each_body_scaled(1.0, f);
+    }
+    /// Bodies in the central fraction of the view, including overlapping edges.
+    pub fn for_each_body_scaled(&self, scale: f32, mut f: impl FnMut(&'a Body)) {
         let w = self.world;
         let pad = V2::new(w.grid.max_radius, w.grid.max_radius);
-        let (lo, hi) = (self.view_min, self.view_max);
+        let inset = (self.view_max - self.view_min) * (0.5 * (1.0 - scale.clamp(0.0, 1.0)));
+        let (lo, hi) = (self.view_min + inset, self.view_max - inset);
         w.grid.for_each(lo - pad, hi + pad, |i| {
             let b = &w.bodies[i];
             if b.pos.x + b.radius >= lo.x

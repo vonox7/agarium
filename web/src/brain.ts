@@ -90,6 +90,24 @@ export function drawBrain(panel: HTMLElement, getData: () => Brain | null): void
   } else {
     liveLayout = null;
     if (liveInfoHtml) { liveInfoHtml = ''; info.innerHTML = ''; info.classList.add('hidden'); }
+    if (d.type === 'pursuit') {
+      title.textContent = 'Pursuit';
+      const r = Math.min(46, h * 0.35, w * 0.14);
+      ctx.save();
+      ctx.translate(r + 12, h / 2);
+      ctx.strokeStyle = '#56608a';
+      ctx.beginPath(); ctx.arc(0, 0, r, 0, 2 * Math.PI); ctx.stroke();
+      cellArrow(ctx, 0, 0, d.dir[0], d.dir[1], r, '#56cadd', 3, 9);
+      ctx.fillStyle = '#dfe7ff';
+      ctx.font = '600 14px system-ui';
+      ctx.textAlign = 'left';
+      ctx.fillText(raceLabel(d), r + 18, 0);
+      ctx.font = '12px system-ui';
+      ctx.fillText(d.split ? 'Aiming at prey' : 'Estimated lead over threats', r + 18, 22);
+      ctx.restore();
+      last = d.type;
+      return;
+    }
     if (last !== 'field') title.innerHTML = `<span class="tt" data-tip="${esc(explain('field')! + '\n\n**Bars:** strength of each pull right now\n**White arrow:** the resulting direction\nHover any label for details.')}">Steering field</span>`;
     drawField(d, w, h);
   }
@@ -246,6 +264,12 @@ function caption(c: CanvasRenderingContext2D, text: string, x: number, y: number
   addTip(worldTips, c, text, x, y);
 }
 
+function raceLabel(d: Extract<Brain, { type: 'pursuit' }>): string {
+  if (d.split) return 'Split attack';
+  if (d.lead >= 99) return 'No nearby threat';
+  return d.lead.toFixed(2) + ' s';
+}
+
 /**
  * The followed bot's mind, drawn on its cell in the world (r0 = just outside
  * all its pieces): field bots show each weighted pull as an arrow, the tiny
@@ -279,6 +303,9 @@ export function drawBrainOnCell(c: CanvasRenderingContext2D, cx: number, cy: num
     worldTips.push({ x: cx - re, y: cy - re, w: 2 * re, h: r0 * 0.4, text: `${explain('radar view')}\n${explain('decision')}` });
     const g = d.x.slice(d.sectors * d.channels.length);
     caption(c, `merge ${(g[2] ?? 1).toFixed(2)} · split ${d.y[0] > 0 ? 'yes' : 'no'}`, cx, cy + r0 + 4 * 8 * dpr + 14 * dpr, '#dfe7ff', dpr);
+  } else if (d.type === 'pursuit') {
+    pulls([], d.dir);
+    caption(c, raceLabel(d), cx, cy + r0 + 14 * dpr, '#56cadd', dpr);
   } else if (d.type === 'field') {
     pulls(d.terms.map(([n, x, y, w]) => ({ n, x: x * w, y: y * w })), d.dir);
     const state = d.split ? 'split attack!' : d.threatened ? 'threatened' : 'safe';

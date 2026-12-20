@@ -1,6 +1,6 @@
 //! AI strategies.
 //!
-//! * A **kind** is an algorithm (`field`, `tracker`, `neural`, `radar`, `random`) with
+//! * A **kind** is an algorithm (`field`, `tracker`, `neural`, `radar`, `pursuit`, `random`) with
 //!   a list of named genes.
 //! * A **spec** is a kind + label + concrete genome. Presets such as
 //!   `hunter`, `farmer` or `coward` are just field-bot genomes.
@@ -10,6 +10,8 @@
 
 mod field;
 mod random;
+mod scan;
+pub mod pursuit;
 pub mod genome;
 pub mod neural;
 pub mod radar;
@@ -46,9 +48,9 @@ pub fn valid_name(name: &str) -> bool {
         && name != "start"
 }
 
-pub const KINDS: &[&str] = &["field", "tracker", "neural", "radar", "random"];
+pub const KINDS: &[&str] = &["field", "tracker", "neural", "radar", "random", "pursuit"];
 /// Built-in strategies usable by name in rosters (see also [`presets`]).
-pub const PRESETS: &[&str] = &["hunter", "farmer", "coward", "tracker", "neural", "radar", "random"];
+pub const PRESETS: &[&str] = &["hunter", "farmer", "coward", "tracker", "neural", "radar", "random", "pursuit"];
 /// Suffix of a tuned built-in's hand-made original: `radar-base`.
 pub const BASE_SUFFIX: &str = "-base";
 
@@ -78,6 +80,7 @@ pub fn genes(kind: &str) -> Option<Vec<Gene>> {
         "tracker" => field::tracker_genes(),
         "neural" => neural::genes(),
         "radar" => radar::genes(),
+        "pursuit" => pursuit::genes(),
         "random" => random::random_genes(),
         _ => return None,
     })
@@ -132,7 +135,7 @@ pub fn builtin(name: &str) -> Option<Spec> {
         }
         "neural" => Spec { kind: "neural".into(), label: "neural".into(), genome: neural::default_genome() },
         "radar" => Spec { kind: "radar".into(), label: "radar".into(), genome: radar::default_genome() },
-        "random" => Spec { kind: name.into(), label: name.into(), genome: defaults(name) },
+        "random" | "pursuit" => Spec { kind: name.into(), label: name.into(), genome: defaults(name) },
         _ => return None,
     })
 }
@@ -254,6 +257,7 @@ pub fn make_agent(spec: &Spec, seed: u64) -> Option<Box<dyn Agent>> {
         "tracker" => Box::new(FieldBot::tracker(&spec.genome, seed)),
         "neural" => Box::new(NeuralBot::new(&upgrade_genome("neural", spec.genome.clone()))),
         "radar" => Box::new(RadarBot::new(&upgrade_genome("radar", spec.genome.clone()))),
+        "pursuit" => Box::new(pursuit::PursuitBot::new(&spec.genome)),
         "random" => Box::new(RandomBot::new(&spec.genome, seed)),
         _ => return None,
     })
@@ -459,13 +463,13 @@ mod upgrade_tests {
             let names: Vec<String> = genes(kind).unwrap()[old..].iter().map(|g| g.name.clone()).collect();
             assert_eq!(names, ["threat_slack", "prey_slack"], "{kind}");
         }
-        // Every hand-made built-in starts at the eat rule (tuned ones may have
-        // learned slacks).
+        // Pursuit uses tuned margins even in its hand-made preset.
         for p in presets() {
             let s = preset(&p).unwrap();
             if s.kind != "random" && !is_tuned(&p) {
                 assert_eq!(s.genome.len(), genes(&s.kind).unwrap().len(), "{p}");
-                assert_eq!(&s.genome[s.genome.len() - 2..], &[0.0, 0.0], "{p}");
+                let margins = if s.kind == "pursuit" { [0.13, 0.3] } else { [0.0, 0.0] };
+                assert_eq!(&s.genome[s.genome.len() - 2..], &margins, "{p}");
             }
         }
     }

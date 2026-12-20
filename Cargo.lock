@@ -13,6 +13,7 @@ name = "agarium-bots"
 version = "0.1.0"
 dependencies = [
  "agarium-sim",
+ "libm",
 ]
 
 [[package]]
