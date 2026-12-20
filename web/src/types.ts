@@ -85,6 +85,8 @@ export interface AgariumExports {
   set_strategies(): number;
   /** Genome text in in_buf; JSON {kind, label, valid, genome} in out, or -(error length). */
   parse_genome(): number;
+  /** Built-in strategies, tuned originals (`radar-base`) included: JSON [[name, kind], ...] in out. */
+  builtins(): number;
   /** Name in in_buf; genome text in out (0 = unknown). */
   strategy_text(): number;
   /** Worker: comparison game text in in_buf; per-strategy scores in out. */

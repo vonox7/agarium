@@ -13,6 +13,10 @@ let list: MyStrategy[] = [];
 const listeners: (() => void)[] = [];
 
 export const strategies = (): readonly MyStrategy[] => list;
+let builtinList: [string, string][] = [];
+/** Built-in strategies as [name, kind], from the wasm: every tuned one (presets/
+ *  folder) comes with its hand-made original, `<name>-base`. */
+export const builtins = (): readonly [string, string][] => builtinList;
 export const onStrategiesChange = (f: () => void): void => { listeners.push(f); };
 
 function put(text: string): void {
@@ -25,6 +29,7 @@ const out = (n: number): string => dec.decode(new Uint8Array(W.memory.buffer, W.
 export function initLibrary(w: AgariumExports, p: Pool): void {
   W = w;
   pool = p;
+  builtinList = JSON.parse(out(W.builtins())) as [string, string][];
   try {
     list = JSON.parse(localStorage.getItem(KEY) ?? '[]') as MyStrategy[];
   } catch {
@@ -127,6 +132,12 @@ const FIXED: Record<string, string> = {
 
 export function strategyCss(name: string): string {
   if (FIXED[name]) return FIXED[name];
+  // A tuned built-in's hand-made original: the same hue, darker.
+  if (name.endsWith('-base') && FIXED[name.slice(0, -5)]) {
+    const c = parseInt(FIXED[name.slice(0, -5)].slice(1), 16);
+    const ch = (k: number) => Math.floor((((c >> k) & 0xff) * 3) / 5);
+    return `rgb(${ch(16)},${ch(8)},${ch(0)})`;
+  }
   if (/^g\d+·#\d+$/.test(name)) return '#b4f03c';
   let h = 7;
   for (const b of enc.encode(name)) h = (Math.imul(h, 31) + b) >>> 0;

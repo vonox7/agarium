@@ -2,7 +2,7 @@ import { Renderer } from './gl';
 import { comparePick } from './compare';
 import { onRouteChange, route, setRoute, withoutHistory } from './nav';
 import { initLab, openLab, openShared, trainingRunning } from './lab';
-import { initLibrary, onStrategiesChange, strategies } from './library';
+import { builtins, initLibrary, onStrategiesChange, strategies } from './library';
 import { Pool } from './pool';
 import { renderReport } from './report';
 import { cellArrow, drawBrain, drawBrainOnCell, worldTips } from './brain';
@@ -61,8 +61,9 @@ async function boot(): Promise<void> {
   $<HTMLInputElement>('#seed').value = String(Math.floor(Math.random() * 1e6));
   const saved = localStorage.getItem('roster');
   if (saved) $<HTMLInputElement>('#roster').value = saved;
-  bindUi();
   initLibrary(W, pool);
+  addBaseChips();
+  bindUi();
   onStrategiesChange(renderMineChips);
   renderMineChips();
   initLab({ W, pool, openReplay, play: (roster) => { $<HTMLInputElement>('#roster').value = roster; startGame(); }, status: (t) => { $('#labCard').textContent = t || 'Evolve a strategy with a genetic search, right here in the browser.'; if (W) applyPause(); } });
@@ -207,6 +208,19 @@ function startDemo(): void {
   if (W.start_play((Math.random() * 1e9) >>> 0, BOT_THINK, 0) < 0) return;
   setMode('demo');
   setCam('leader');
+}
+
+/** Custom game: a `<name>-base` chip next to each tuned built-in (its hand-made original). */
+function addBaseChips(): void {
+  for (const [n] of builtins()) {
+    if (!n.endsWith('-base')) continue;
+    const orig = document.querySelector<HTMLElement>(`#presets [data-p="${n.slice(0, -5)}"]`);
+    if (!orig) continue;
+    const b = document.createElement('button');
+    b.dataset.p = n;
+    b.textContent = n;
+    orig.after(b);
+  }
 }
 
 /** Custom game: one chip per strategy of the user's. */
@@ -414,7 +428,7 @@ function bindUi(): void {
     const a = b.dataset.algo!;
     b.dataset.tip = a === 'field' ? `${algorithmTip('field')}\nEach button adds 20 bots with that strategy.`
       : a === 'tracker' ? `${algorithmTip('tracker')}\nThe button adds 20 bots. Not in the default mix: add it to compare.`
-      : a === 'neural' ? '**Algorithms:** {neural} and {radar}\nTwo small neural nets.\n{radar} runs weights tuned in the **Training lab**; {radar-base} is its hand-made original.'
+      : a === 'neural' ? '**Algorithms:** {neural} and {radar}\nTwo small neural nets.'
       : '**Baseline**\n{random}: moves at random. Any real strategy must beat it.';
   }
   for (const b of document.querySelectorAll<HTMLElement>('#presets [data-p]')) {

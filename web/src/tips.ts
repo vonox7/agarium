@@ -13,7 +13,7 @@
 const COLORS: Record<string, string> = {
   food: '#96c8ff', prey: '#ffd24f', danger: '#ff5e7a', threat: '#ff5e7a',
   virus: '#55e37a', obstacle: '#55e37a', wall: '#8f7bff', hide: '#4fd1ff', decision: '#ffffff',
-  hunter: '#f0525c', farmer: '#f08a34', coward: '#3e9cf0', tracker: '#c9925a', neural: '#a66cf5', radar: '#e8559e', 'radar-base': '#8b335f', sidestep: '#ffa94d',
+  hunter: '#f0525c', farmer: '#f08a34', coward: '#3e9cf0', tracker: '#c9925a', neural: '#a66cf5', radar: '#e8559e', sidestep: '#ffa94d',
   field: '#2fbfae', random: '#8e97ab', human: '#ffc83d', safe: '#9fb0d8', threatened: '#ff6b81',
 };
 
@@ -118,6 +118,16 @@ export function explain(label: string): string | undefined {
 
 const escHtml = (t: string): string => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
+/** Colour of a {word}; `<name>-base` (a tuned built-in's original) is its built-in's, darker. */
+function colorOf(w: string): string | undefined {
+  if (COLORS[w]) return COLORS[w];
+  const base = w.endsWith('-base') ? COLORS[w.slice(0, -5)] : undefined;
+  if (!base) return undefined;
+  const c = parseInt(base.slice(1), 16);
+  const ch = (k: number) => Math.floor((((c >> k) & 0xff) * 3) / 5);
+  return `rgb(${ch(16)},${ch(8)},${ch(0)})`;
+}
+
 /** Tooltip markup → HTML. The first line is the title. */
 export function formatTip(text: string): string {
   const lines = escHtml(text).split('\n').map((l) =>
@@ -126,7 +136,7 @@ export function formatTip(text: string): string {
       .replace(/`([^`]+)`/g, '<kbd>$1</kbd>')
       .replace(/\{\+\}/g, '<b style="color:#6ee7ff">+</b>')
       .replace(/\{-\}/g, '<b style="color:#ff7a59">−</b>')
-      .replace(/\{([a-z !][a-z !-]*)\}/g, (m, w: string) => (COLORS[w] ? `<b style="color:${COLORS[w]}">${w}</b>` : m)),
+      .replace(/\{([a-z !][a-z !-]*)\}/g, (m, w: string) => (colorOf(w) ? `<b style="color:${colorOf(w)}">${w}</b>` : m)),
   );
   return `<div class="tt-title">${lines[0]}</div>${lines.slice(1).map((l) => `<div>${l}</div>`).join('')}`;
 }

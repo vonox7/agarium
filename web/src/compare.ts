@@ -1,6 +1,6 @@
 // Compare tab: several strategies in the same games, scored the same way as
 // training (time alive, leaderboard place, size; relative to all players).
-import { strategies } from './library';
+import { builtins, strategies } from './library';
 import type { Pool } from './pool';
 import { setRoute } from './nav';
 import { hideTip } from './tips';
@@ -15,7 +15,6 @@ export interface CompareHooks {
 }
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string): T => document.querySelector<T>(s)!;
-const BUILTIN: [string, string][] = [['hunter', 'field'], ['farmer', 'field'], ['coward', 'field'], ['tracker', 'tracker'], ['neural', 'neural'], ['radar', 'radar'], ['radar-base', 'radar'], ['random', 'random']];
 const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 
 /** Auto: stop once the last WINDOW games moved no strategy's average by more than STABLE standard errors. */
@@ -36,7 +35,10 @@ const METRICS: { id: string; label: string; tip: string; fmt: (v: number) => str
 ];
 
 let H: CompareHooks;
-const picked = new Set<string>(JSON.parse(localStorage.getItem('compare') ?? '["hunter","farmer","coward","neural","radar","radar-base"]') as string[]);
+/** Picked strategies (default, set in initCompare: every built-in but tracker and random). */
+let picked = new Set<string>();
+const savedPicks = localStorage.getItem('compare');
+if (savedPicks) picked = new Set(JSON.parse(savedPicks) as string[]);
 /** Number of games; 0 = auto (until the averages stop moving). */
 let games = 0;
 let minutes = 2;
@@ -56,6 +58,7 @@ let axY = localStorage.getItem('cmpY') ?? 'score';
 
 export function initCompare(h: CompareHooks): void {
   H = h;
+  if (!savedPicks) picked = new Set(builtins().map((b) => b[0]).filter((n) => n !== 'tracker' && n !== 'random'));
   $('#cmpPick').onclick = (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-s]');
     if (!b || running) return;
@@ -112,7 +115,7 @@ export function compareRoute(): string {
 }
 
 function all(): [string, string][] {
-  return [...BUILTIN, ...strategies().map((s) => [s.name, s.kind] as [string, string])];
+  return [...builtins(), ...strategies().map((s) => [s.name, s.kind] as [string, string])];
 }
 
 const kindOf = (n: string): string => all().find((s) => s[0] === n)?.[1] ?? '';

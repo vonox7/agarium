@@ -1209,6 +1209,20 @@ pub extern "C" fn parse_genome() -> i32 {
     })
 }
 
+/// Every built-in strategy, tuned originals (`radar-base`) included:
+/// JSON [[name, kind], ...] in out.
+#[unsafe(no_mangle)]
+pub extern "C" fn builtins() -> usize {
+    with(|a| {
+        let j = bots::presets()
+            .iter()
+            .filter_map(|n| bots::preset(n).map(|s| format!("[{},{}]", json_string(n), json_string(&s.kind))))
+            .collect::<Vec<_>>()
+            .join(",");
+        a.put(format!("[{j}]"))
+    })
+}
+
 /// Genome text of a preset or user strategy named in `in_buf`; 0 if unknown.
 #[unsafe(no_mangle)]
 pub extern "C" fn strategy_text() -> usize {
