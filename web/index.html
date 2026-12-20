@@ -108,10 +108,12 @@
     </div>
     <details id="custom">
       <summary>Custom game <span class="hint">bots, seed, bot speed (for Play and Watch)</span></summary>
-      <div class="row col">
-        <label data-tip="**Opponents**&#10;How many bots play, spread evenly over the checked strategies (the first ones get one more when it doesn’t divide).">Opponents <input type="number" id="opponents" value="200" min="1" max="2000"></label>
-        <div id="botPick" class="chips"></div>
+      <div class="pickhead">
+        <label data-tip="**Opponents**&#10;How many bots play, spread evenly over the strategies that are on (the first ones get one more when it doesn’t divide).">Opponents <input type="number" id="opponents" value="200" min="1" max="2000"></label>
+        <span id="pickSum" class="hint"></span>
+        <span class="pickall"><button data-all="1" data-tip="Turn every strategy on">All</button><button data-all="0" data-tip="Turn every strategy off">None</button></span>
       </div>
+      <div id="botPick"></div>
       <div class="row">
         <label data-tip="**Seed**&#10;Same seed + same opponents = the same map and the same bot decisions.">Seed <input type="number" id="seed" value="1"></label>
         <label data-tip="**Bot think interval**&#10;Bots decide every N ticks (25 ticks = 1 s).&#10;Higher = cheaper, but slower reactions.">Bot think interval <input type="number" id="think" value="4" min="1" max="25"></label>

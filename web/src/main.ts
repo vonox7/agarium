@@ -221,14 +221,14 @@ const GROUPS: [string, string, (kind: string) => boolean][] = [
   ['baseline', 'baseline', (k) => k === 'random'],
 ];
 
-/** Custom game: a checkbox per strategy (built-ins, then the user's), grouped by algorithm. */
+/** Custom game: a toggle per strategy (built-ins, then the user's), one row per algorithm. */
 function renderBotPick(): void {
-  const box = (n: string, tip: string): string =>
-    `<label class="chk" data-tip="${esc(tip)}"><input type="checkbox" data-s="${esc(n)}"${botsOff.has(n) ? '' : ' checked'}><span class="dot" style="background:${strategyCss(n)}"></span>${esc(n)}</label>`;
-  const group = (label: string, algo: string, boxes: string[]): string =>
-    boxes.length ? `<span class="chipgroup"><b data-algo="${algo}">${label}</b>${boxes.join('')}</span>` : '';
-  const html = GROUPS.map(([label, algo, has]) => group(label, algo, builtins().filter(([, k]) => has(k)).map(([n]) => box(n, strategyTip(n)))));
-  html.push(group('mine', 'mine', strategies().map((s) => box(s.name, `**${s.name}** · ${s.kind}\n${s.from ? `Trained from ${s.from}` : 'Imported'}`))));
+  const pill = (n: string, tip: string): string =>
+    `<button class="pick" data-s="${esc(n)}" style="--c:${strategyCss(n)}" data-tip="${esc(`${tip}\n\n**Click** to turn on or off`)}"><span class="dot"></span>${esc(n)}</button>`;
+  const group = (label: string, algo: string, pills: string[]): string =>
+    pills.length ? `<b data-algo="${algo}">${label}</b><div>${pills.join('')}</div>` : '';
+  const html = GROUPS.map(([label, algo, has]) => group(label, algo, builtins().filter(([, k]) => has(k)).map(([n]) => pill(n, strategyTip(n)))));
+  html.push(group('mine', 'mine', strategies().map((s) => pill(s.name, `**${s.name}** · ${s.kind}\n${s.from ? `Trained from ${s.from}` : 'Imported'}`))));
   $('#botPick').innerHTML = html.join('');
   for (const b of document.querySelectorAll<HTMLElement>('#botPick [data-algo]')) {
     const a = b.dataset.algo!;
@@ -236,25 +236,44 @@ function renderBotPick(): void {
       : a === 'neural' ? '**Algorithms:** {neural} and {radar}\nTwo small neural nets.'
       : a === 'mine' ? '**My strategies**\nBots you trained or imported in the Training lab.'
       : '**Baseline**\n{random}: moves at random. Any real strategy must beat it.';
-    b.dataset.tip = `${what}\n\n**Click** to check or uncheck the whole group`;
+    b.dataset.tip = `${what}\n\n**Click** to turn the whole row on or off`;
   }
+  syncBotPick();
 }
 
-/** Checked strategies, in display order. */
+const pills = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('#botPick button.pick')];
+
+function setBot(b: HTMLElement, on: boolean): void {
+  if (on) botsOff.delete(b.dataset.s!); else botsOff.add(b.dataset.s!);
+}
+
+/** On/off state of the pills, and the summary line (bots per strategy). */
+function syncBotPick(): void {
+  try { localStorage.setItem('botsOff', JSON.stringify([...botsOff])); } catch { /* private mode */ }
+  for (const b of pills()) b.classList.toggle('on', !botsOff.has(b.dataset.s!));
+  const on = pickedBots().length;
+  const all = pills().length;
+  const c = evenSplit().map((x) => x[1]);
+  $('#pickSum').textContent = !on ? 'Nothing on: the default mix plays'
+    : `${on === all ? 'all' : `${on} of`} ${all} strategies · ${Math.min(...c) === Math.max(...c) ? c[0] : `${Math.min(...c)}–${Math.max(...c)}`} bots each`;
+}
+
+/** Strategies that are on, in display order. */
 function pickedBots(): string[] {
-  return [...document.querySelectorAll<HTMLInputElement>('#botPick input[data-s]')].filter((i) => i.checked).map((i) => i.dataset.s!);
+  return pills().filter((b) => !botsOff.has(b.dataset.s!)).map((b) => b.dataset.s!);
 }
 
-/** The roster: the opponents spread evenly over the checked strategies. */
-function customRoster(): string {
+/** [name, bots] for every strategy that is on: the opponents spread evenly. */
+function evenSplit(): [string, number][] {
   const total = Math.max(1, Math.floor(+$<HTMLInputElement>('#opponents').value) || 200);
   const names = pickedBots();
-  if (!names.length) return String(total);
-  return names
-    .map((n, i) => [n, Math.floor(total / names.length) + (i < total % names.length ? 1 : 0)] as const)
-    .filter(([, c]) => c > 0)
-    .map(([n, c]) => `${n}:${c}`)
-    .join(', ');
+  return names.map((n, i) => [n, Math.floor(total / names.length) + (i < total % names.length ? 1 : 0)]);
+}
+
+/** The roster for the custom game. */
+function customRoster(): string {
+  const split = evenSplit().filter(([, c]) => c > 0);
+  return split.length ? split.map(([n, c]) => `${n}:${c}`).join(', ') : String(Math.max(1, Math.floor(+$<HTMLInputElement>('#opponents').value) || 200));
 }
 
 /** A live game against the custom-game roster: with you in it (Play), or
@@ -447,21 +466,24 @@ function bindUi(): void {
   $('#btnStart').onclick = () => startGame();
   $('#btnNew').onclick = () => startGame(botsOnly());
   $('#opponents').onkeydown = (e) => { if (e.key === 'Enter') startGame(); };
-  $('#botPick').onchange = (e) => {
-    const i = e.target as HTMLInputElement;
-    if (i.checked) botsOff.delete(i.dataset.s!); else botsOff.add(i.dataset.s!);
-    localStorage.setItem('botsOff', JSON.stringify([...botsOff]));
-  };
+  $('#opponents').oninput = syncBotPick;
   $('#botPick').onclick = (e) => {
-    const g = (e.target as HTMLElement).closest('b[data-algo]')?.parentElement;
-    if (!g) return;
-    const boxes = [...g.querySelectorAll<HTMLInputElement>('input[data-s]')];
-    const on = !boxes.every((i) => i.checked);
-    for (const i of boxes) {
-      i.checked = on;
-      if (on) botsOff.delete(i.dataset.s!); else botsOff.add(i.dataset.s!);
-    }
-    localStorage.setItem('botsOff', JSON.stringify([...botsOff]));
+    const t = e.target as HTMLElement;
+    const pill = t.closest<HTMLElement>('button.pick');
+    const row = t.closest<HTMLElement>('b[data-algo]')?.nextElementSibling;
+    if (pill) setBot(pill, botsOff.has(pill.dataset.s!));
+    else if (row) {
+      const bs = [...row.querySelectorAll<HTMLElement>('button.pick')];
+      const on = bs.some((b) => botsOff.has(b.dataset.s!));
+      for (const b of bs) setBot(b, on);
+    } else return;
+    syncBotPick();
+  };
+  $('.pickall').onclick = (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-all]');
+    if (!b) return;
+    for (const p of pills()) setBot(p, b.dataset.all === '1');
+    syncBotPick();
   };
   $('#btnHelp').onclick = () => $('#legend').classList.toggle('hidden');
   $('#btnCloseLegend').onclick = () => $('#legend').classList.add('hidden');
