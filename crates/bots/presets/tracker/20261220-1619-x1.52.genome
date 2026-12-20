@@ -1,0 +1,21 @@
+# Tuned tracker, trained in the Agarium training lab (evolution strategy).
+# Started from the built-in tracker; 155 generations of 12 games each.
+# Test: 1.519x +- 0.079 the previous built-in tracker over 24 fresh 2-minute games (z = 6.6).
+# Score: time alive + leaderboard place (1st 1, 2nd 1/2...) + size, each relative to the average player.
+# The newest file in this folder replaces the built-in genome; see crates/bots/presets/README.md.
+kind = tracker
+label = tracker
+food = 3.1516986
+prey = 0.11449764
+threat = 9.926356
+threat_margin = 431.4296
+virus = 0
+wall = 2.758056
+wall_margin = 98.86305
+hide = 1.0309483
+split_kill = 0.9942614
+split_max_cells = 1.1658716
+split_min_prey = 0.17016475
+threat_ahead = 0.005957328
+prey_ahead = 0.1566584
+approach = 0.44416332
