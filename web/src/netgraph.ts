@@ -17,6 +17,8 @@ export interface NetView {
   /** Genome to compare with in 'change' mode. */
   start?: number[];
   mode: NetMode;
+  /** Hidden units in use (1 = on); others are drawn as unused. Default: units with weights in and out. */
+  active?: number[];
   /** Signal mode: the sensed inputs (neural: 13; radar: 8 x 4 channel-major + 3 globals). */
   x?: number[];
 }
@@ -244,7 +246,7 @@ export function drawNetGraph(x: CanvasRenderingContext2D, w: number, h: number, 
   x.textBaseline = 'middle';
   for (const n of M.nodes) {
     const p = pos[n.id], nv = E.nv[n.id], col = GRP[n.group], r = n.col === 1 ? RH : R;
-    const unused = n.col === 1 && !M.edges.some((e) => e.b === n.id && Math.abs(view.g[e.gene]) > 0.02) || n.col === 1 && !M.edges.some((e) => e.a === n.id && Math.abs(view.g[e.gene]) > 0.02);
+    const unused = n.col === 1 && view.active ? !view.active[n.j!] : n.col === 1 && !M.edges.some((e) => e.b === n.id && Math.abs(view.g[e.gene]) > 0.02) || n.col === 1 && !M.edges.some((e) => e.a === n.id && Math.abs(view.g[e.gene]) > 0.02);
     x.globalAlpha = relN[n.id] ? 1 : 0.35;
     if (rings && n.col === 1 && !unused) {
       const da = Math.PI / 4;

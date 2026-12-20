@@ -1273,3 +1273,50 @@ pub extern "C" fn train_revert(g: u32) -> i32 {
 pub extern "C" fn train_clear() {
     TRAINER.with(|t| *t.borrow_mut() = None);
 }
+
+// ---- hidden units of the nets (see bots::units) ----------------------------
+
+fn train_result(r: Result<i32, String>) -> i32 {
+    match r {
+        Ok(v) => v,
+        Err(e) => -(with(|a| a.put(e)) as i32),
+    }
+}
+
+/// Page: train one more hidden unit (between generations). The unit index + 1, or -(error length).
+#[unsafe(no_mangle)]
+pub extern "C" fn train_add_unit() -> i32 {
+    train_result(TRAINER.with(|t| t.borrow_mut().as_mut().ok_or("no training".to_string())?.add_unit().map(|j| j as i32 + 1)))
+}
+
+/// Page: prune hidden unit `j` (between generations). 1, or -(error length).
+#[unsafe(no_mangle)]
+pub extern "C" fn train_prune_unit(j: u32) -> i32 {
+    train_result(TRAINER.with(|t| t.borrow_mut().as_mut().ok_or("no training".to_string())?.prune_unit(j as usize).map(|_| 1)))
+}
+
+/// Page: a probe job (text) measuring the current bot's hidden units; 0 if not a net.
+#[unsafe(no_mangle)]
+pub extern "C" fn train_probe() -> usize {
+    let p = TRAINER.with(|t| t.borrow().as_ref().and_then(|t| t.probe()).map(|p| p.to_text()));
+    with(|a| p.map_or(0, |p| a.put(p)))
+}
+
+/// Page: a probe's result (text in `in_buf`). 1, or -(error length).
+#[unsafe(no_mangle)]
+pub extern "C" fn train_set_effects() -> i32 {
+    let text = with(input_text);
+    train_result(TRAINER.with(|t| t.borrow_mut().as_mut().ok_or("no training".to_string())?.set_effects(&text).map(|_| 1)))
+}
+
+/// Worker: plays the probe job in `in_buf`; its result (text) in out. Length, or -(error length).
+#[unsafe(no_mangle)]
+pub extern "C" fn probe_run() -> i32 {
+    with(|a| {
+        let text = input_text(a);
+        match train::Probe::parse(&text).and_then(|p| p.run()) {
+            Ok(s) => a.put(s) as i32,
+            Err(e) => -(a.put(e) as i32),
+        }
+    })
+}

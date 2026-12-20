@@ -26,6 +26,11 @@
 //! their directions e, add up to an estimate of "which way is better". Adam
 //! steps the center that way. Genes are scaled to 0..1 by their ranges.
 //! Training is open-ended: it runs until paused.
+//!
+//! Nets (neural, radar) only train their *active* hidden units (see
+//! [`bots::units`]): a run starts with the hand-wired ones, and units are
+//! added or pruned by hand between generations. Fewer weights tried at once
+//! give each game a clearer signal per weight.
 
 use crate::Match;
 use bots::{Gene, Spec};
@@ -313,6 +318,8 @@ pub struct GenStats {
     pub step: f64,
     /// Every candidate's score (center first).
     pub totals: Vec<f64>,
+    /// Hidden units trained this generation.
+    pub active: Vec<bool>,
 }
 
 pub struct Trainer {
@@ -326,6 +333,10 @@ pub struct Trainer {
     v: Vec<f32>,
     results: Vec<Option<Vec<Score>>>,
     pub history: Vec<GenStats>,
+    /// Hidden units trained (nets; empty otherwise).
+    pub active: Vec<bool>,
+    /// Last measured effect of each hidden unit: (generation, (effect, average output) per unit).
+    effects: Option<(u32, Vec<(f32, f32)>)>,
 }
 
 const B1: f32 = 0.9;
@@ -339,7 +350,7 @@ impl Trainer {
         }
         bots::parse_roster(&s.opponents)?;
         let n = genes.len();
-        let mut t = Trainer { theta: Vec::new(), m: vec![0.0; n], v: vec![0.0; n], results: vec![None; s.games], generation: 0, history: Vec::new(), genes, s };
+        let mut t = Trainer { theta: Vec::new(), m: vec![0.0; n], v: vec![0.0; n], results: vec![None; s.games], generation: 0, history: Vec::new(), genes, active: bots::units::initial(&s.base.kind, &s.base.genome), effects: None, s };
         t.theta = t.scale(&t.s.base.genome);
         Ok(t)
     }
@@ -353,6 +364,18 @@ impl Trainer {
 
     pub fn done(&self) -> bool {
         self.s.gens > 0 && self.generation >= self.s.gens
+    }
+
+    /// Hidden units trained in generation `g`.
+    fn active_at(&self, g: u32) -> &[bool] {
+        if g == self.generation { &self.active } else { self.history.get(g as usize).map_or(&self.active, |h| &h.active) }
+    }
+
+    /// Genes generation `g` may change: all but those of inactive hidden units.
+    fn trainable(&self, g: u32) -> Vec<usize> {
+        let a = self.active_at(g);
+        let units = bots::units::of_genes(&self.s.base.kind);
+        (0..self.genes.len()).filter(|&i| units.get(i).copied().flatten().is_none_or(|j| a.get(j).copied().unwrap_or(true))).collect()
     }
 
     /// The trial directions of generation `g`: fixed by the seed, so they
@@ -382,12 +405,12 @@ impl Trainer {
     /// set, for the nets) a random handful. Hundreds of weights at once give
     /// each game almost no signal per weight; a handful per generation does.
     fn block(&self, g: u32) -> Vec<usize> {
-        let n = self.genes.len();
+        let mut idx = self.trainable(g);
+        let n = idx.len();
         if self.s.block == 0 || self.s.block >= n {
-            return (0..n).collect();
+            return idx;
         }
         let mut rng = Rng::new(self.s.seed.wrapping_add(0xB10C) ^ (g as u64 + 1).wrapping_mul(0xD1B5_4A32_D192_ED03));
-        let mut idx: Vec<usize> = (0..n).collect();
         for i in 0..self.s.block {
             let j = i + (rng.f32() * (n - i) as f32) as usize % (n - i);
             idx.swap(i, j);
@@ -494,7 +517,8 @@ impl Trainer {
             }
         }
         let old = self.theta.clone();
-        let dims = if self.s.block > 0 && self.s.block < self.genes.len() { self.s.block } else { 0 };
+        let train = self.trainable(self.generation);
+        let dims = if self.s.block > 0 && self.s.block < train.len() { self.s.block } else { 0 };
         if dims > 0 {
             // A few directions: momentum, then a step of fixed length (lr per
             // direction), so it stays within the directions searched.
@@ -510,7 +534,7 @@ impl Trainer {
             // Adam (ascent).
             let t = self.generation as i32 + 1;
             let (c1, c2) = (1.0 - B1.powi(t), 1.0 - B2.powi(t));
-            for j in 0..grad.len() {
+            for &j in &train {
                 self.m[j] = B1 * self.m[j] + (1.0 - B1) * grad[j];
                 self.v[j] = B2 * self.v[j] + (1.0 - B2) * grad[j] * grad[j];
                 let step = self.s.lr * (self.m[j] / c1) / ((self.v[j] / c2).sqrt() + 1e-8);
@@ -538,6 +562,7 @@ impl Trainer {
             theta: old,
             step,
             totals: fit,
+            active: self.active.clone(),
         });
         self.generation += 1;
     }
@@ -550,9 +575,85 @@ impl Trainer {
         if self.results.iter().any(Option::is_some) {
             return Err("a generation is in progress".into());
         }
-        let theta = self.history.get(g as usize).ok_or("no such generation")?.theta.clone();
-        self.theta = theta;
+        let h = self.history.get(g as usize).ok_or("no such generation")?;
+        // Its hidden units too: units added since start over, pruned ones come back.
+        (self.theta, self.active) = (h.theta.clone(), h.active.clone());
+        self.effects = None;
         self.m.iter_mut().for_each(|m| *m = 0.0);
+        Ok(())
+    }
+
+    fn between_generations(&self) -> Result<(), String> {
+        if self.results.iter().any(Option::is_some) { Err("a generation is in progress".into()) } else { Ok(()) }
+    }
+
+    /// Forget the update momentum of unit `j`'s genes (they start over).
+    fn reset_unit(&mut self, j: usize) {
+        for (i, u) in bots::units::of_genes(&self.s.base.kind).into_iter().enumerate() {
+            if u == Some(j) {
+                self.m[i] = 0.0;
+                self.v[i] = 0.0;
+            }
+        }
+    }
+
+    /// Start training another hidden unit (the first inactive one): small
+    /// random weights in, zero out, so the bot plays as before. Between
+    /// generations only. Returns the unit.
+    pub fn add_unit(&mut self) -> Result<usize, String> {
+        self.between_generations()?;
+        let j = self.active.iter().position(|a| !a).ok_or("all hidden units are in use")?;
+        let mut rng = Rng::new(self.s.seed ^ 0x6A09_E667 ^ ((self.generation as u64) << 8 | j as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let mut g = self.unscale(&self.theta);
+        bots::units::grow(&self.s.base.kind, &mut g, j, || {
+            let (a, b) = (rng.f32().max(1e-7), rng.f32());
+            (-2.0 * a.ln()).sqrt() * (std::f32::consts::TAU * b).cos()
+        });
+        self.theta = self.scale(&g);
+        self.active[j] = true;
+        self.reset_unit(j);
+        Ok(j)
+    }
+
+    /// Stop training hidden unit `j` and remove it: its average output (from
+    /// the last [`Trainer::set_effects`]; 0 if never measured) is folded into
+    /// what it feeds and its weights are zeroed. Between generations only.
+    pub fn prune_unit(&mut self, j: usize) -> Result<(), String> {
+        self.between_generations()?;
+        if !self.active.get(j).copied().unwrap_or(false) {
+            return Err("that unit is not in use".into());
+        }
+        let mean = self.effects.as_ref().and_then(|e| e.1.get(j)).map_or(0.0, |e| e.1);
+        let mut g = self.unscale(&self.theta);
+        bots::units::prune(&self.s.base.kind, &mut g, j, mean);
+        self.theta = self.scale(&g);
+        self.active[j] = false;
+        self.reset_unit(j);
+        if let Some(e) = self.effects.as_mut().and_then(|e| e.1.get_mut(j)) {
+            *e = (0.0, 0.0);
+        }
+        Ok(())
+    }
+
+    /// A game measuring the current bot's hidden units (None if not a net).
+    pub fn probe(&self) -> Option<Probe> {
+        (!self.active.is_empty()).then(|| Probe {
+            seed: self.s.seed.wrapping_mul(7_919).wrapping_add(self.generation as u64),
+            ticks: (90 * Config::default().tick_rate).min(self.s.ticks),
+            opponents: self.s.opponents.clone(),
+            kind: self.s.base.kind.clone(),
+            generation: self.generation,
+            genome: self.unscale(&self.theta),
+        })
+    }
+
+    /// Results of a [`Probe`] (its text output).
+    pub fn set_effects(&mut self, text: &str) -> Result<(), String> {
+        let (g, e) = Probe::parse_result(text)?;
+        if e.len() != self.active.len() {
+            return Err("wrong number of units".into());
+        }
+        self.effects = Some((g, e));
         Ok(())
     }
 
@@ -572,10 +673,14 @@ impl Trainer {
         let _ = writeln!(o, "base {} {} {}", self.s.base.kind, self.s.base.label, fl(&self.s.base.genome));
         let _ = writeln!(o, "gen {}", self.generation);
         let _ = writeln!(o, "theta {}\nm {}\nv {}", fl(&self.theta), fl(&self.m), fl(&self.v));
+        let units = |a: &[bool]| a.iter().map(|&x| if x { '1' } else { '0' }).collect::<String>();
+        if !self.active.is_empty() {
+            let _ = writeln!(o, "active {}", units(&self.active));
+        }
         for h in &self.history {
             let _ = writeln!(
                 o,
-                "h {} {} {} {} {} | {} | {} | {} | {}",
+                "h {} {} {} {} {} | {} | {} | {} | {} | {}",
                 sc(&h.center),
                 sc(&h.best),
                 sc(&h.mean),
@@ -584,7 +689,8 @@ impl Trainer {
                 f64s(&[h.center_total, h.best_total, h.mean_total, h.worst_total, h.start_total]),
                 h.step,
                 fl(&h.theta),
-                f64s(&h.totals)
+                f64s(&h.totals),
+                units(&h.active)
             );
         }
         o
@@ -599,6 +705,7 @@ impl Trainer {
         let f32s = |v: &str| -> Result<Vec<f32>, String> { Ok(nums(v)?.into_iter().map(|x| x as f32).collect()) };
         let score = |v: &[f64]| Score { rel: [v[0], v[1], v[2]], raw: [v[3], v[4], v[5]] };
         let mut t: Option<Trainer> = None;
+        let mut saw_active = false;
         for line in lines {
             let (key, rest) = line.split_once(' ').unwrap_or((line, ""));
             if key == "settings" {
@@ -635,9 +742,13 @@ impl Trainer {
                 "theta" => tr.theta = f32s(rest)?,
                 "m" => tr.m = f32s(rest)?,
                 "v" => tr.v = f32s(rest)?,
+                "active" => {
+                    saw_active = true;
+                    tr.active = rest.trim().chars().map(|c| c == '1').collect();
+                }
                 "h" => {
                     let parts: Vec<&str> = rest.split(" | ").collect();
-                    if parts.len() != 5 {
+                    if parts.len() != 5 && parts.len() != 6 {
                         return Err("bad history line".into());
                     }
                     let a = nums(parts[0])?;
@@ -659,14 +770,23 @@ impl Trainer {
                         step: parts[2].trim().parse().map_err(|_| "bad step")?,
                         theta: f32s(parts[3])?,
                         totals: nums(parts[4])?,
+                        // Runs saved before units could be switched off trained all of them.
+                        active: match parts.get(5) {
+                            Some(a) => a.trim().chars().map(|c| c == '1').collect(),
+                            None => vec![true; bots::units::count(&tr.s.base.kind)],
+                        },
                     });
                 }
                 _ => {}
             }
         }
-        let tr = t.ok_or("settings missing")?;
+        let mut tr = t.ok_or("settings missing")?;
+        if !saw_active {
+            // Older save: every unit the current bot uses (and the hand-wired ones).
+            tr.active = bots::units::initial(&tr.s.base.kind, &tr.unscale(&tr.theta));
+        }
         let n = tr.genes.len();
-        if tr.theta.len() != n || tr.m.len() != n || tr.v.len() != n || tr.history.len() != tr.generation as usize {
+        if tr.active.len() != bots::units::count(&tr.s.base.kind) || tr.theta.len() != n || tr.m.len() != n || tr.v.len() != n || tr.history.len() != tr.generation as usize {
             return Err("saved run is incomplete".into());
         }
         Ok(tr)
@@ -699,11 +819,19 @@ impl Trainer {
                 .collect::<Vec<_>>()
                 .join(","),
         );
-        let _ = write!(j, "],\"start\":[{}],\"current\":[{}],\"history\":[", list(&self.s.base.genome), list(&self.unscale(&self.theta)));
+        let bools = |a: &[bool]| a.iter().map(|&x| if x { "1" } else { "0" }).collect::<Vec<_>>().join(",");
+        let _ = write!(j, "],\"active\":[{}],\"effects\":", bools(&self.active));
+        match &self.effects {
+            Some((g, e)) => {
+                let _ = write!(j, "{{\"gen\":{g},\"effect\":[{}],\"mean\":[{}]}}", e.iter().map(|x| f(x.0 as f64)).collect::<Vec<_>>().join(","), e.iter().map(|x| f(x.1 as f64)).collect::<Vec<_>>().join(","));
+            }
+            None => j.push_str("null"),
+        }
+        let _ = write!(j, ",\"start\":[{}],\"current\":[{}],\"history\":[", list(&self.s.base.genome), list(&self.unscale(&self.theta)));
         for (i, h) in self.history.iter().enumerate() {
             let _ = write!(
                 j,
-                "{}{{\"center\":{},\"best\":{},\"mean\":{},\"worst\":{},\"start\":{},\"t\":[{},{},{},{},{}],\"step\":{},\"champ\":[{}],\"totals\":[{}]}}",
+                "{}{{\"center\":{},\"best\":{},\"mean\":{},\"worst\":{},\"start\":{},\"t\":[{},{},{},{},{}],\"step\":{},\"champ\":[{}],\"totals\":[{}],\"active\":[{}]}}",
                 if i > 0 { "," } else { "" },
                 sc(&h.center),
                 sc(&h.best),
@@ -717,11 +845,88 @@ impl Trainer {
                 f(h.start_total),
                 f(h.step),
                 list(&self.unscale(&h.theta)),
-                h.totals.iter().map(|&v| f(v)).collect::<Vec<_>>().join(",")
+                h.totals.iter().map(|&v| f(v)).collect::<Vec<_>>().join(","),
+                bools(&h.active)
             );
         }
         j.push_str("]}");
         j
+    }
+}
+
+/// A game measuring how much each hidden unit of a net matters in play
+/// (see [`bots::units::effects`]): 20 copies of the bot among the opponents.
+pub struct Probe {
+    pub seed: u64,
+    pub ticks: u32,
+    pub opponents: String,
+    pub kind: String,
+    pub generation: u32,
+    pub genome: Vec<f32>,
+}
+
+impl Probe {
+    const COPIES: usize = 20;
+
+    pub fn to_text(&self) -> String {
+        let g = self.genome.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(" ");
+        format!("seed={}\nticks={}\nopponents={}\nkind={}\ngen={}\ngenome={g}\n", self.seed, self.ticks, self.opponents, self.kind, self.generation)
+    }
+
+    pub fn parse(text: &str) -> Result<Probe, String> {
+        let mut p = Probe { seed: 0, ticks: 0, opponents: String::new(), kind: String::new(), generation: 0, genome: Vec::new() };
+        for line in text.lines() {
+            let Some((k, v)) = line.split_once('=') else { continue };
+            let num = |v: &str| v.parse::<u64>().map_err(|_| format!("bad {k}"));
+            match k {
+                "seed" => p.seed = num(v)?,
+                "ticks" => p.ticks = num(v)? as u32,
+                "gen" => p.generation = num(v)? as u32,
+                "opponents" => p.opponents = v.to_string(),
+                "kind" => p.kind = v.to_string(),
+                "genome" => p.genome = v.split_whitespace().map(|x| x.parse::<f32>().map_err(|_| "bad gene".to_string())).collect::<Result<_, _>>()?,
+                _ => {}
+            }
+        }
+        Ok(p)
+    }
+
+    /// Plays the game; result text: the generation, then "effect mean" per unit.
+    pub fn run(&self) -> Result<String, String> {
+        let units = bots::units::count(&self.kind);
+        if units == 0 {
+            return Err("not a net".into());
+        }
+        let spec = Spec { kind: self.kind.clone(), label: "probe".into(), genome: self.genome.clone() };
+        let mut roster = bots::parse_roster(&self.opponents)?;
+        let first = roster.len();
+        roster.extend(std::iter::repeat_n(spec.clone(), Self::COPIES));
+        let mut m = Match::with_bots(Config::default(), self.seed, &roster, None, 3);
+        let sink: bots::units::Sink = std::rc::Rc::new(std::cell::RefCell::new(bots::units::UnitStats::new(units)));
+        for i in first..roster.len() {
+            m.agents[i] = bots::make_probe(&spec, sink.clone());
+        }
+        for _ in 0..self.ticks {
+            m.step();
+        }
+        let e = bots::units::effects(&self.kind, &bots::upgrade_genome(&self.kind, self.genome.clone()), &sink.borrow());
+        let mut o = format!("{}\n", self.generation);
+        for (eff, mean) in e {
+            let _ = writeln!(o, "{eff} {mean}");
+        }
+        Ok(o)
+    }
+
+    fn parse_result(text: &str) -> Result<(u32, Vec<(f32, f32)>), String> {
+        let mut lines = text.lines().filter(|l| !l.trim().is_empty());
+        let g = lines.next().and_then(|l| l.trim().parse().ok()).ok_or("bad probe result")?;
+        let e = lines
+            .map(|l| {
+                let v: Vec<f32> = l.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+                if v.len() == 2 { Ok((v[0], v[1])) } else { Err("bad probe result".to_string()) }
+            })
+            .collect::<Result<_, _>>()?;
+        Ok((g, e))
     }
 }
 

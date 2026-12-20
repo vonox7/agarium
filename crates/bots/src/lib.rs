@@ -14,6 +14,7 @@ pub mod genome;
 pub mod neural;
 pub mod radar;
 pub mod senses;
+pub mod units;
 
 pub use field::FieldBot;
 pub use genome::{Gene, Spec};
@@ -234,6 +235,16 @@ pub fn make_agent(spec: &Spec, seed: u64) -> Option<Box<dyn Agent>> {
         "neural" => Box::new(NeuralBot::new(&upgrade_genome("neural", spec.genome.clone()))),
         "radar" => Box::new(RadarBot::new(&upgrade_genome("radar", spec.genome.clone()))),
         "random" => Box::new(RandomBot::new(&spec.genome, seed)),
+        _ => return None,
+    })
+}
+
+/// A net bot that adds its hidden activations to `sink` as it plays (see
+/// [`units::effects`]). None for kinds without hidden units.
+pub fn make_probe(spec: &Spec, sink: units::Sink) -> Option<Box<dyn Agent>> {
+    Some(match spec.kind.as_str() {
+        "neural" => Box::new(NeuralBot::new(&upgrade_genome("neural", spec.genome.clone())).with_stats(sink)),
+        "radar" => Box::new(RadarBot::new(&upgrade_genome("radar", spec.genome.clone())).with_stats(sink)),
         _ => return None,
     })
 }

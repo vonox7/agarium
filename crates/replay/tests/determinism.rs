@@ -263,3 +263,50 @@ fn training_bots_have_one_life() {
     }
     assert!(died.iter().any(|d| *d));
 }
+
+/// Nets train only their active hidden units; units are added and pruned
+/// between generations, and all of it survives save/load and replays.
+#[test]
+fn training_only_changes_active_hidden_units() {
+    use replay::train::{Probe, Settings, Trainer};
+    let settings = "from = radar-base\npairs = 2\ngames = 1\ncopies = 1\nminutes = 0.3\nopponents = farmer:6,random:3\nseed = 4";
+    let step = |t: &mut Trainer| {
+        let g = t.generation;
+        let s = t.job(g, 0).unwrap().run().unwrap();
+        t.submit(0, s).unwrap();
+    };
+    let mut t = Trainer::new(Settings::parse(settings).unwrap()).unwrap();
+    assert_eq!(t.active, [true, false, false, false, false, false]);
+    let units = bots::units::of_genes("radar");
+    let start = t.champion_spec().genome;
+    step(&mut t);
+    step(&mut t);
+    let now = t.champion_spec().genome;
+    for (i, u) in units.iter().enumerate() {
+        if matches!(u, Some(j) if *j > 0) {
+            assert_eq!(now[i], start[i], "gene {i} of an inactive unit changed");
+        }
+    }
+    assert_ne!(now, start);
+    let job0 = t.job(0, 0).unwrap().to_text();
+    // Grow: unit 2 (index 1) gets incoming weights, nothing else changes.
+    assert_eq!(t.add_unit().unwrap(), 1);
+    let grown = t.champion_spec().genome;
+    assert!(units.iter().enumerate().all(|(i, u)| *u == Some(1) || (grown[i] - now[i]).abs() < 1e-5));
+    assert_eq!(grown[bots::radar::W2 + 1], 0.0, "feeds nothing yet");
+    assert_eq!(t.job(0, 0).unwrap().to_text(), job0, "older generations replay as they were");
+    step(&mut t);
+    // Effects measured in play, then a prune.
+    let probe = Probe::parse(&t.probe().unwrap().to_text()).unwrap();
+    t.set_effects(&probe.run().unwrap()).unwrap();
+    assert!(t.json().contains("\"effects\":{\"gen\":3"));
+    let saved = t.save();
+    let mut c = Trainer::load(&saved).unwrap();
+    assert_eq!(c.active, t.active);
+    c.prune_unit(1).unwrap();
+    assert!(c.champion_spec().genome.iter().zip(&units).all(|(&v, u)| *u != Some(1) || v == 0.0));
+    assert!(c.prune_unit(1).is_err());
+    step(&mut c);
+    let saved = c.save();
+    assert_eq!(Trainer::load(&saved).unwrap().save(), saved);
+}

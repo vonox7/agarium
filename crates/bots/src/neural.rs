@@ -75,13 +75,24 @@ pub struct NeuralBot {
     x: [f32; NI],
     h: [f32; NH],
     y: [f32; NO],
+    /// Units that feed an output (the others cannot change what it does: skipped).
+    live: Vec<usize>,
+    stats: Option<crate::units::Sink>,
 }
 
 impl NeuralBot {
     pub fn new(genome: &[f32]) -> Self {
         let mut g = genome.to_vec();
         g.resize(N_GENES, 0.0);
-        NeuralBot { g, per: Perception::steering(), x: [0.0; NI], h: [0.0; NH], y: [0.0; NO] }
+        let w2 = NH * NI + NH;
+        let live = (0..NH).filter(|&h| (0..NO).any(|o| g[w2 + o * NH + h] != 0.0)).collect();
+        NeuralBot { g, per: Perception::steering(), x: [0.0; NI], h: [0.0; NH], y: [0.0; NO], live, stats: None }
+    }
+
+    /// Record hidden activations into `sink` while playing.
+    pub fn with_stats(mut self, sink: crate::units::Sink) -> Self {
+        self.stats = Some(sink);
+        self
     }
 
     fn forward(&mut self) {
@@ -89,7 +100,7 @@ impl NeuralBot {
         let b1 = NH * NI;
         let w2 = b1 + NH;
         let b2 = w2 + NO * NH;
-        for h in 0..NH {
+        for &h in &self.live {
             let mut a = g[b1 + h];
             for i in 0..NI {
                 a += g[h * NI + i] * self.x[i];
@@ -98,10 +109,19 @@ impl NeuralBot {
         }
         for o in 0..NO {
             let mut a = g[b2 + o];
-            for h in 0..NH {
+            for &h in &self.live {
                 a += g[w2 + o * NH + h] * self.h[h];
             }
             self.y[o] = a.tanh();
+        }
+        if let Some(st) = &self.stats {
+            let mut st = st.borrow_mut();
+            st.n += 1.0;
+            for &h in &self.live {
+                let v = self.h[h] as f64;
+                st.sum[h] += v;
+                st.sum2[h] += v * v;
+            }
         }
     }
 }

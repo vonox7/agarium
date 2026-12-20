@@ -64,6 +64,11 @@ export interface AgariumExports {
   train_start(): number;
   player_at_rank(rank: number): number;
   train_revert(g: number): number;
+  train_add_unit(): number;
+  train_prune_unit(j: number): number;
+  train_probe(): number;
+  train_set_effects(): number;
+  probe_run(): number;
   /** Run as text (to resume later); 0 = none. */
   train_save(): number;
   /** Saved run text in in_buf. 1 = ok, negative = -(error length). */
@@ -110,6 +115,8 @@ export interface TrainGen {
   champ: number[];
   /** Every candidate's score (center first, then the trial changes). */
   totals: number[];
+  /** Hidden units trained this generation (1 = on). */
+  active: number[];
 }
 
 export interface TrainState {
@@ -127,6 +134,10 @@ export interface TrainState {
   start: number[];
   /** The current bot (after the last update). */
   current: number[];
+  /** Hidden units trained now (nets; 1 = on). */
+  active: number[];
+  /** Last measured effect of each hidden unit in play, and its average output. */
+  effects: { gen: number; effect: number[]; mean: number[] } | null;
   history: TrainGen[];
 }
 

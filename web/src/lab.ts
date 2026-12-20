@@ -92,6 +92,11 @@ const isGood = (t: Test): boolean => t.gen > 0 && t.z >= 2.5 && t.ratio >= 1.03;
 let testing = false;
 /** The test running alongside training (tests no longer pause it), if any. */
 let pendingTest: Promise<string> | null = null;
+/** Hidden-unit changes asked for while a generation plays: applied before the next one. */
+let unitOps: ({ op: 'add' } | { op: 'prune'; j: number })[] = [];
+/** A probe (measuring the hidden units in play) is running; another one is wanted after it. */
+let probing = false;
+let probeAgain = false;
 
 const prefs = {
   from: 'hunter',
@@ -284,6 +289,8 @@ function reset(): void {
   H.pool.clearQueue();
   running = pausing = testing = false;
   pendingTest = null;
+  unitOps = [];
+  probing = probeAgain = false;
   state = null;
   tests = [];
   H.W.train_clear();
@@ -315,6 +322,7 @@ async function startTest(id: number): Promise<string> {
     const failed = await prev;
     if (id !== runId || failed) return failed;
   }
+  void probe();
   const p = runTest();
   pendingTest = p;
   void p.finally(() => { if (pendingTest === p) pendingTest = null; });
@@ -338,6 +346,10 @@ async function runGeneration(id: number): Promise<void> {
   if (state.gen === 0 && !tests.length && !testing) {
     const failed = await startTest(id);
     if (id !== runId) return;
+    if (failed) return stopRunning(failed);
+  }
+  if (unitOps.length) {
+    const failed = applyUnitOps();
     if (failed) return stopRunning(failed);
   }
   const g = state.gen;
@@ -621,6 +633,7 @@ function drawGenes(): void {
   for (const b of document.querySelectorAll<HTMLElement>('#labNetMode [data-nm]')) b.classList.toggle('on', b.dataset.nm === netMode);
   if (isNet()) return drawNet(c);
   $('#labNetInfo').classList.add('hidden');
+  $('#labUnits').classList.add('hidden');
   netLayout = null;
   const genes = state?.genes ?? [];
   const rowH = 16;
@@ -669,10 +682,109 @@ function drawNet(c: HTMLCanvasElement): void {
   $('#labGenesHint').textContent = netMode === 'change'
     ? `All ${g.length} weights ${gen}, as change since the starting bot. Hover a node to see what goes in and out; click to pin it.`
     : `All ${g.length} weights ${gen}. Hover a node to see what goes in and out; click to pin it.`;
-  netLayout = drawNetGraph(x, c.clientWidth, h, { kind: state!.kind as NetKind, g, start: state!.start, mode: netMode }, netPin ?? netHover);
+  const active = state!.history[selected]?.active ?? state!.active;
+  netLayout = drawNetGraph(x, c.clientWidth, h, { kind: state!.kind as NetKind, g, start: state!.start, mode: netMode, active }, netPin ?? netHover);
   const info = $('#labNetInfo');
   info.classList.remove('hidden');
   info.innerHTML = netInfoHtml(netLayout, netPin ?? netHover);
+  renderUnits();
+}
+
+// ---- hidden units ---------------------------------------------------------------
+//
+// Only the active hidden units are trained: every extra weight in the search
+// weakens each game's signal per weight. A run starts with the hand-wired
+// units; more are added by hand (small random weights in, zero out: the bot
+// plays as before), and units that barely matter in play are pruned (their
+// average output folded into what they feed). Changes asked for while a
+// generation plays apply before the next one.
+
+/** Weights per hidden unit (in, bias, out). */
+const unitGenes = (): number => (state?.kind === 'radar' ? 15 + 1 + 1 : 13 + 1 + 3);
+
+function renderUnits(): void {
+  const el = $('#labUnits');
+  if (!state || !isNet() || !state.active.length) { el.classList.add('hidden'); return; }
+  el.classList.remove('hidden');
+  const act = state.active;
+  const on = act.filter(Boolean).length;
+  const eff = state.effects;
+  const max = Math.max(1e-6, ...act.map((a, j) => (a && eff ? eff.effect[j] : 0)));
+  const queuedPrune = (j: number) => unitOps.some((o) => o.op === 'prune' && o.j === j);
+  const queuedAdds = unitOps.filter((o) => o.op === 'add').length;
+  const rows = act.map((a, j) => {
+    if (!a) return `<div class="u off"><span class="n">h${j + 1}</span><span class="hint">not in use</span><span></span><span></span></div>`;
+    const e = eff?.effect[j];
+    const bar = e == null ? '' : `<i style="width:${Math.max(2, (e / max) * 100).toFixed(1)}%"></i>`;
+    const val = e == null ? '…' : e < 0.005 ? '0' : e.toFixed(2);
+    const btn = queuedPrune(j)
+      ? '<span class="hint">pruned after this generation</span>'
+      : `<button data-prune="${j}" ${on - unitOps.filter((o) => o.op === 'prune').length <= 1 ? 'disabled' : ''} data-tip="**Prune h${j + 1}**\nIts average output (${eff ? eff.mean[j].toFixed(2) : 'not measured yet: 0'}) is folded into what it feeds, then its weights are set to 0 and training stops trying changes to them.">Prune</button>`;
+    return `<div class="u"><span class="n">h${j + 1}</span><span class="b" data-tip="**Effect of h${j + 1}**\nHow much it moves what it feeds, measured in play: how much its output varies${state!.kind === 'radar' ? ' between the 8 directions' : ''}, times its outgoing weight${state!.kind === 'radar' ? '' : 's'}.\nNear 0 = it acts like a constant: safe to prune.">${bar}</span><span class="v">${val}</span>${btn}</div>`;
+  }).join('');
+  const free = act.length - on - queuedAdds;
+  const measured = probing ? 'measuring…' : eff ? `measured in play after generation ${eff.gen}` : 'not measured yet';
+  el.innerHTML = `
+    <div class="k">Hidden units · training ${on} of ${act.length} (${state.genes.length - (act.length - on) * unitGenes()} of ${state.genes.length} weights)</div>
+    <div class="ul">${rows}</div>
+    <div class="ua"><button data-add ${free <= 0 ? 'disabled' : ''} data-tip="**Add a hidden unit**\nIt starts with small random weights in and zero weight out, so the bot plays exactly as before; training then decides what it is good for.\nEach unit adds ${unitGenes()} weights to the search: fewer weights give each game a clearer signal.">+ Add a unit</button>
+    <span class="hint">${queuedAdds ? `${queuedAdds} added after this generation · ` : ''}Effect ${measured}.</span></div>`;
+  el.onclick = (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button');
+    if (!b || b.disabled) return;
+    hideTip();
+    unitAction(b.dataset.prune != null ? { op: 'prune', j: +b.dataset.prune } : { op: 'add' });
+  };
+}
+
+function unitAction(op: (typeof unitOps)[number]): void {
+  unitOps.push(op);
+  if (running) { renderUnits(); return; }
+  const failed = applyUnitOps();
+  if (failed) { error = failed; syncForm(); }
+}
+
+/** Apply the queued unit changes (between generations); returns an error, or ''. */
+function applyUnitOps(): string {
+  const ops = unitOps;
+  unitOps = [];
+  let failed = '';
+  for (const o of ops) {
+    const r = o.op === 'add' ? H.W.train_add_unit() : H.W.train_prune_unit(o.j);
+    if (r < 0) { failed = out(-r); break; }
+  }
+  refresh();
+  persistRun();
+  drawGenes();
+  void probe();
+  return failed;
+}
+
+/** Measure how much each hidden unit of the current bot matters, in a game of
+ *  its own (low priority: it fills workers training leaves idle). */
+async function probe(): Promise<void> {
+  if (!state || !isNet()) return;
+  if (probing) { probeAgain = true; return; }
+  const n = H.W.train_probe();
+  if (!n) return;
+  const job = out(n);
+  const id = runId;
+  probing = true;
+  renderUnits();
+  try {
+    const r = await H.pool.run({ type: 'probe', job }, true);
+    if (id !== runId) return;
+    input(r.text!);
+    if (H.W.train_set_effects() > 0) { refresh(); persistRun(); }
+  } catch (e) {
+    console.warn('probe failed:', e);
+  } finally {
+    if (id === runId) {
+      probing = false;
+      if (probeAgain) { probeAgain = false; void probe(); }
+      if (isNet()) drawGenes();
+    }
+  }
 }
 
 /** Dark blue → cyan → yellow. */
@@ -857,10 +969,12 @@ function maybeRevert(): void {
   if (!best || level(best) - t.ratio <= REVERT_Z * Math.hypot(best.gen === 0 ? 0 : best.se, t.se)) return;
   if (H.W.train_revert(best.gen) < 0) return;
   t.revertedTo = best.gen;
+  unitOps = []; // asked for on the bot that was just dropped
   refresh();
   persistRun();
   draw();
   renderPropose();
+  void probe();
 }
 
 function renderPropose(): void {
@@ -936,6 +1050,7 @@ function restoreRun(): void {
     tests = saved.tests ?? (saved.test ? [saved.test] : []);
     selected = (state?.history.length ?? 0) - 1;
     syncForm();
+    void probe();
   } catch (e) {
     console.warn('could not restore the training run:', e);
     localStorage.removeItem(RUN_KEY);

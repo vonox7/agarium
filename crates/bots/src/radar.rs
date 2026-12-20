@@ -129,13 +129,28 @@ pub struct RadarBot {
     dir: V2,
     /// Split unit value.
     y: [f32; HEADS.len()],
+    /// Units that feed the score (the others cannot change what it does: skipped).
+    live: Vec<usize>,
+    stats: Option<crate::units::Sink>,
 }
 
 impl RadarBot {
     pub fn new(genome: &[f32]) -> Self {
         let mut g = genome.to_vec();
         g.resize(N_GENES, 0.0);
-        RadarBot { g, per: Perception::radar(), x: [0.0; NI], h: [[0.0; NH]; SECTORS], score: [0.0; SECTORS], p: [0.0; SECTORS], dir: V2::ZERO, y: [0.0; HEADS.len()] }
+        RadarBot { g, per: Perception::radar(), x: [0.0; NI], h: [[0.0; NH]; SECTORS], score: [0.0; SECTORS], p: [0.0; SECTORS], dir: V2::ZERO, y: [0.0; HEADS.len()], live: Vec::new(), stats: None }
+            .with_live()
+    }
+
+    fn with_live(mut self) -> Self {
+        self.live = (0..NH).filter(|&j| self.g[W2 + j] != 0.0).collect();
+        self
+    }
+
+    /// Record hidden activations into `sink` while playing.
+    pub fn with_stats(mut self, sink: crate::units::Sink) -> Self {
+        self.stats = Some(sink);
+        self
     }
 
     /// Features of direction `s`.
@@ -155,7 +170,7 @@ impl RadarBot {
         for s in 0..SECTORS {
             let f = Self::features(&self.x, s);
             let mut score = 0.0;
-            for j in 0..NH {
+            for &j in &self.live {
                 let mut a = g[B1 + j];
                 for (i, fi) in f.iter().enumerate() {
                     a += g[j * NF + i] * fi;
@@ -165,6 +180,17 @@ impl RadarBot {
                 score += g[W2 + j] * h;
             }
             self.score[s] = score;
+        }
+        if let Some(st) = &self.stats {
+            let mut st = st.borrow_mut();
+            st.n += 1.0;
+            for &j in &self.live {
+                let m = (0..SECTORS).map(|s| self.h[s][j] as f64).sum::<f64>() / SECTORS as f64;
+                let var = (0..SECTORS).map(|s| (self.h[s][j] as f64 - m).powi(2)).sum::<f64>() / SECTORS as f64;
+                st.sum[j] += m;
+                st.sum2[j] += m * m;
+                st.spread[j] += var.sqrt();
+            }
         }
         let max = self.score.iter().cloned().fold(f32::MIN, f32::max);
         for (p, sc) in self.p.iter_mut().zip(&self.score) {
