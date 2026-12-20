@@ -129,6 +129,7 @@ export function renderCompare(): void {
     .join('');
   for (const b of document.querySelectorAll<HTMLElement>('#cmpGames [data-g]')) b.classList.toggle('on', +b.dataset.g! === games);
   for (const b of document.querySelectorAll<HTMLElement>('#cmpLen [data-m]')) b.classList.toggle('on', +b.dataset.m! === minutes);
+  for (const b of document.querySelectorAll<HTMLButtonElement>('#cmpPick button, #cmpGames button, #cmpLen button')) b.disabled = running;
   const btn = $<HTMLButtonElement>('#cmpRun');
   btn.disabled = (!running && picked.size < 2) || stopping;
   btn.classList.toggle('primary', !running);
@@ -246,20 +247,20 @@ function renderResults(): void {
   const hi = Math.max(1.5, ...rows.map((r) => r.mean + r.se)) * 1.05;
   const pct = (v: number) => `${((v / hi) * 100).toFixed(1)}%`;
   el.innerHTML = `
-    <table class="cmp">
+    <div class="scrollx"><table class="cmp">
       <tr><th></th><th>Strategy</th><th class="barh">Score <span class="hint">(bar ± typical error)</span></th><th data-tip="**Against the leader**\nScore ÷ the leader’s score, game by game, ± typical error.\n**z** = how many typical errors away from 1.0: above 2 is more than luck.">vs #1</th><th data-tip="**Life**\nLog mass over the game, 0 once eaten">Life</th><th data-tip="**Leaderboard place**\n100 = always 1st, 50 = always 2nd">Place</th><th data-tip="**Size**\nShare of the leader’s mass">Size</th><th data-tip="**Virus pops**\nViruses popped per bot, in its first life">Pops</th></tr>
       ${rows.map((r, i) => {
         const [pm, ps] = i ? paired(r.n) : [1, 0];
         const z = ps > 0 ? Math.abs(1 - pm) / ps : 0;
         return `<tr>
         <td class="rk">${i + 1}</td>
-        <td><span class="dot" style="background:${H.color(r.n, r.kind)}"></span>${esc(r.n)} <span class="hint">${r.kind}</span></td>
+        <td><span class="dot" style="background:${H.color(r.n, r.kind)}"></span>${esc(r.n)}${r.kind !== r.n ? ` <span class="hint">${esc(r.kind)}</span>` : ''}</td>
         <td class="barc"><div class="bar1"><i style="width:${pct(r.mean)};background:${H.color(r.n, r.kind)}"></i><s style="left:${pct(Math.max(0, r.mean - r.se))};width:${pct(2 * r.se)}"></s><u style="left:${pct(1)}"></u></div><b>${r.mean.toFixed(2)}</b><span class="hint"> ±${r.se.toFixed(2)}</span></td>
         <td>${i ? `${pm.toFixed(2)}× <span class="hint">±${ps.toFixed(2)} · z ${z.toFixed(1)}</span>` : '<span class="hint">leader</span>'}</td>
         <td>${(r.raw[0] * 100).toFixed(0)}%</td><td>${(r.raw[1] * 100).toFixed(1)}</td><td>${(r.raw[2] * 100).toFixed(1)}%</td><td>${r.raw[3].toFixed(2)}</td>
       </tr>`;
       }).join('')}
-    </table>
+    </table></div>
     <p class="hint">${finished.length} games${running ? ' so far' : ''}. ${verdict ? `<b>${esc(verdict)}</b> ` : ''}The white tick is 1.0, the average player. When two bars’ ± ranges overlap, more games are needed to tell them apart.</p>
     <div class="cmplegend">${rows.map((r) => `<span><span class="dot" style="background:${H.color(r.n, r.kind)}"></span>${esc(r.n)}</span>`).join('')}</div>
     <div class="cmpcharts">

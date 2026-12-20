@@ -310,6 +310,8 @@ export interface BrainRadar {
 
 export interface BrainPursuit {
   type: 'pursuit';
+  target: 'food' | 'prey' | 'virus' | 'split';
+  food: number[];
   dir: [number, number];
   lead: number;
   split: boolean;
@@ -318,6 +320,6 @@ export interface BrainPursuit {
 export type Brain = BrainPursuit | BrainNet | BrainField | BrainRadar;
 
 export interface ReportActions {
-  follow: (id: number) => void;
+  follow: ((id: number) => void) | null;
   seek: ((tick: number, id: number) => void) | null;
 }

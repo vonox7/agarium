@@ -26,16 +26,16 @@ export function renderReport(el: HTMLElement, R: Report, players: PlayerMeta[], 
   const longest = R.agents.reduce((a, b) => (b.longest_life_s > a.longest_life_s ? b : a), R.agents[0]);
   const human = R.agents.find((a) => a.human);
   const totalKills = R.strategies.reduce((s, x) => s + x.kills, 0);
-  const maxShare = Math.max(...strats.map((s) => s.mass_share));
+  const maxShare = Math.max(0.000001, ...strats.map((s) => s.mass_share));
 
   el.innerHTML = `
-    <h2>Match report</h2>
-    <div class="hint">${fmtTime(R.ticks / R.tick_rate)} played · ${R.agents.length} players · ${R.strategies.length} strategies</div>
+    <h2 id="report-summary">Match report</h2>
+    <div class="hint">${fmtTime(R.ticks / R.tick_rate)} played · ${R.agents.length} player${R.agents.length === 1 ? '' : 's'} · ${R.strategies.length} ${R.strategies.length === 1 ? 'strategy' : 'strategies'}</div>
     <div class="kpis">
       ${kpi('Dominant strategy', `${dot(scolor[winner.name])}${esc(winner.name)}`, `${(winner.mass_share * 100).toFixed(1)}% of all mass on average`)}
       ${kpi('Biggest player', fmt(topPeak.peak), who(topPeak))}
       ${kpi('Longest life', fmtTime(longest.longest_life_s), who(longest))}
-      ${human ? kpi('You', fmt(human.peak) + ' peak', `${human.kills} kills · ${human.deaths} deaths · rank #${1 + R.agents.filter((a) => a.avg_mass > human.avg_mass).length} by avg mass`) : kpi('Eliminations', totalKills, `${(totalKills / (R.ticks / R.tick_rate / 60)).toFixed(1)} per minute`)}
+      ${human ? kpi('You', fmt(human.peak) + ' peak', `${human.kills} kills · ${human.deaths} deaths · rank #${1 + R.agents.filter((a) => a.avg_mass > human.avg_mass).length} by avg mass`) : kpi('Eliminations', totalKills, `${(totalKills / (Math.max(1, R.ticks) / R.tick_rate / 60)).toFixed(1)} per minute`)}
     </div>
 
     <h3>Strategies</h3>
@@ -49,20 +49,20 @@ export function renderReport(el: HTMLElement, R: Report, players: PlayerMeta[], 
         <td>${fmtTime(s.avg_life_s)}</td><td>${s.pellets_per_min.toFixed(0)}</td></tr>`).join('')}
     </table></div>
 
-    <div class="grid2">
+    <div id="report-trends" class="grid2">
       <div><h3>Share of total mass over time</h3><div class="chart" id="cShare"></div><div class="legend" id="lShare"></div></div>
       <div><h3>Top 10 players · mass over time</h3><div class="chart" id="cTop"></div><div class="legend" id="lTop"></div></div>
     </div>
 
-    <div class="grid2 fitfirst">
+    <div id="report-matchups" class="grid2 fitfirst">
       <div><h3>Who eliminated whom <span class="sub">row ate column · % of row's kills</span></h3><div id="matrix" class="scrollx"></div></div>
       <div><h3>Peak mass per player <span class="sub">each dot is a player · log scale</span></h3><div class="chart" id="cDist"></div></div>
     </div>
 
-    <h3>Players</h3>
+    <h3 id="report-players">Players <span class="sub">Sort by column${actions.follow ? ' · click a player to follow' : ''}</span></h3>
     <div class="scroll"><table id="agents"></table></div>
 
-    <h3>Biggest players eaten <span class="sub">${actions.seek ? 'click one to watch it happen' : 'click one to follow the eater'}</span></h3>
+    <h3 id="report-kills">Biggest players eaten <span class="sub">${actions.seek ? 'click one to watch it happen' : actions.follow ? 'click one to follow the eater' : ''}</span></h3>
     <div class="feed" id="feed"></div>
   `;
 
@@ -76,8 +76,8 @@ export function renderReport(el: HTMLElement, R: Report, players: PlayerMeta[], 
   const top = [...R.agents].sort((a, b) => b.peak - a.peak).slice(0, 10);
   lineChart(q('#cTop'), top.map((a) => a.series), top.map((a) => css(players[a.id]?.scolor ?? 0xffffff)), top.map((a) => `${a.name} (${a.strategy})`), secsPerSample);
   const lt = q('#lTop');
-  lt.innerHTML = top.map((a) => `<span class="click" data-id="${a.id}">${dot(css(players[a.id]?.scolor ?? 0xffffff))}${esc(a.name)}</span>`).join('');
-  lt.onclick = (e) => { const s = (e.target as HTMLElement).closest<HTMLElement>('[data-id]'); if (s) actions.follow(+s.dataset.id!); };
+  lt.innerHTML = top.map((a) => `<span class="${actions.follow ? 'click' : ''}" data-id="${a.id}">${dot(css(players[a.id]?.scolor ?? 0xffffff))}${esc(a.name)}</span>`).join('');
+  lt.onclick = (e) => { const s = (e.target as HTMLElement).closest<HTMLElement>('[data-id]'); if (s) actions.follow?.(+s.dataset.id!); };
 
   // --- kill matrix heatmap
   const ns = R.strategies.length;
@@ -123,7 +123,7 @@ export function renderReport(el: HTMLElement, R: Report, players: PlayerMeta[], 
       return (typeof x === 'string' ? x.localeCompare(String(y)) : Number(x) - Number(y)) * dir;
     });
     table.innerHTML = '<tr>' + cols.map(([k, t]) => `<th data-k="${k}">${t}${k === sortKey ? (dir < 0 ? ' ▾' : ' ▴') : ''}</th>`).join('') + '</tr>' +
-      rows.map((a) => `<tr class="click${a.human ? ' human' : ''}" data-id="${a.id}">` + cols.map((c) => `<td>${c[2](a)}</td>`).join('') + '</tr>').join('');
+      rows.map((a) => `<tr class="${actions.follow ? 'click' : ''}${a.human ? ' human' : ''}" data-id="${a.id}">` + cols.map((c) => `<td>${c[2](a)}</td>`).join('') + '</tr>').join('');
   };
   table.onclick = (e) => {
     const target = e.target as HTMLElement;
@@ -134,7 +134,7 @@ export function renderReport(el: HTMLElement, R: Report, players: PlayerMeta[], 
       return drawTable();
     }
     const tr = target.closest<HTMLElement>('tr[data-id]');
-    if (tr) actions.follow(+tr.dataset.id!);
+    if (tr) actions.follow?.(+tr.dataset.id!);
   };
   drawTable();
 
@@ -144,13 +144,13 @@ export function renderReport(el: HTMLElement, R: Report, players: PlayerMeta[], 
   const kills = [...R.kill_feed].sort((a, b) => b[3] - a[3]).slice(0, 14);
   const pl = (id: number) => `${dot(css(players[id]?.scolor ?? 0))}<b>${esc(R.agents[id].name)}</b>`;
   feed.innerHTML = kills.length ? kills.map(([t, k, v, m]) =>
-    `<div data-t="${t}" data-k="${k}"><span class="time">${fmtTime(t / R.tick_rate)}</span>${pl(k)} ate ${pl(v)} <span class="sub">which had reached ${fmt(m)}</span></div>`).join('')
+    `<div class="${actions.follow ? 'click' : ''}" data-t="${t}" data-k="${k}"><span class="time">${fmtTime(t / R.tick_rate)}</span>${pl(k)} ate ${pl(v)} <span class="sub">which had reached ${fmt(m)}</span></div>`).join('')
     : '<div class="sub">No eliminations yet.</div>';
   feed.onclick = (e) => {
     const d = (e.target as HTMLElement).closest<HTMLElement>('[data-t]');
     if (!d) return;
     if (actions.seek) actions.seek(Math.max(0, +d.dataset.t! - R.tick_rate * 4), +d.dataset.k!);
-    else actions.follow(+d.dataset.k!);
+    else actions.follow?.(+d.dataset.k!);
   };
 }
 
@@ -276,7 +276,7 @@ function lineChart(host: HTMLElement, series: number[][], colors: string[], labe
 
 interface Dot { v: number; a: AgentStats }
 
-function stripPlot(host: HTMLElement, names: string[], groups: Dot[][], scolor: Record<string, string>, onClick: (id: number) => void): void {
+function stripPlot(host: HTMLElement, names: string[], groups: Dot[][], scolor: Record<string, string>, onClick: ((id: number) => void) | null): void {
   const ctx = setup(host);
   const { g, c, w, h, tip } = ctx;
   const pad = { l: 92, r: 14, t: 10, b: 24 };
@@ -329,7 +329,7 @@ function stripPlot(host: HTMLElement, names: string[], groups: Dot[][], scolor: 
   };
   c.onmousemove = (e) => {
     const p = find(e);
-    c.style.cursor = p ? 'pointer' : '';
+    c.style.cursor = p && onClick ? 'pointer' : '';
     if (!p) return tip.classList.add('hidden');
     tip.innerHTML = `<b>${esc(p.a.name)}</b><div>${esc(p.a.strategy)}<span>peak ${fmt(p.a.peak)}</span></div><div>kills<span>${p.a.kills}</span></div>`;
     tip.classList.remove('hidden');
@@ -337,7 +337,7 @@ function stripPlot(host: HTMLElement, names: string[], groups: Dot[][], scolor: 
     tip.style.top = Math.max(0, p.y - 50) + 'px';
   };
   c.onmouseleave = () => tip.classList.add('hidden');
-  c.onclick = (e) => { const p = find(e); if (p) onClick(p.a.id); };
+  c.onclick = (e) => { const p = find(e); if (p) onClick?.(p.a.id); };
 }
 
 function niceMax(v: number): number {

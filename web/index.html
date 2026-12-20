@@ -21,8 +21,8 @@
   <div id="hudR" class="zone">
     <div id="topbar">
       <label class="chk" data-tip="**Intents**&#10;A small arrow on each cell pointing where its player steers the mouse.&#10;Key `I`"><input type="checkbox" id="showIntents" checked> Intents</label>
-      <button id="btnPause" class="play-only icon" data-tip="**Pause**&#10;Key `P`">⏸</button>
-      <button id="btnHelp" class="icon" data-tip="**Help**&#10;What everything on screen means, and the controls.&#10;Key `H`">?</button>
+      <button id="btnPause" class="play-only icon" data-tip="**Pause**&#10;Key `P`" aria-label="Pause"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3h4v14H4zm8 0h4v14h-4z"/></svg></button>
+      <button id="btnHelp" aria-label="Help" class="icon" data-tip="**Help**&#10;What everything on screen means, and the controls.&#10;Key `H`">?</button>
       <button id="btnReport" data-tip="**Report**&#10;Charts and stats: who grew, who ate whom.&#10;Key `R`">Report</button>
       <button id="btnMenu" data-tip="**Menu**&#10;New game, replays, save this game.&#10;Key `Esc`">Menu</button>
     </div>
@@ -37,8 +37,8 @@
         <div class="lg"><svg viewBox="-12 -12 24 24"><circle r="10" fill="none" stroke="#fff" stroke-width="2"/></svg><div><b>White rim</b> — the player the camera follows.</div></div>
         <h3>Controls</h3>
         <div class="keys play-only"><span><kbd>Mouse</kbd> move</span><span><kbd>Space</kbd> split</span><span><kbd>W</kbd> eject</span><span><kbd>P</kbd> pause</span></div>
-        <div class="keys replay-only"><span><kbd>Space</kbd> pause</span><span><kbd>← →</kbd> ±5 s</span></div>
-        <div class="keys watch-only"><span><kbd>Space</kbd> pause</span><span><kbd>←</kbd> rewind 5 s, slow motion</span><span><kbd>Enter</kbd> back to live</span></div>
+        <div class="keys replay-only"><span><kbd>Space</kbd> pause</span><span><kbd>← →</kbd> ±5 s</span><span class="return-live"><kbd>Enter</kbd> back to live</span></div>
+        <div class="keys watch-only"><span><kbd>Space</kbd> pause</span><span><kbd>←</kbd> rewind 5 s, slow motion</span><span><kbd>Backspace</kbd> rewind 10 s</span></div>
         <div class="keys"><span><kbd>Click</kbd> follow</span><span><kbd>↑ ↓</kbd> next on the leaderboard</span><span><kbd>Drag</kbd> pan</span><span><kbd>Wheel</kbd> zoom</span><span><kbd>L</kbd> leader</span><span><kbd>M</kbd> whole map</span></div>
         <div class="keys"><span><kbd>R</kbd> report</span><span><kbd>I</kbd> intent arrows</span><span><kbd>H</kbd> this help</span><span><kbd>D</kbd> performance</span><span><kbd>Esc</kbd> menu</span></div>
       </div>
@@ -64,16 +64,17 @@
   </div>
   <div id="bottombar" class="panel">
     <div id="replayCtl" class="replay-only">
-      <button id="btnPlay" class="icon" data-tip="**Pause / play**&#10;Key `Space` · `←` `→` jump 5 s">⏸</button>
+      <button id="btnPlay" class="icon" data-tip="**Pause / play**&#10;Key `Space` · `←` `→` jump 5 s" aria-label="Pause"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3h4v14H4zm8 0h4v14h-4z"/></svg></button>
       <span id="time">0:00 / 0:00</span>
-      <input type="range" id="seek" min="0" max="100" value="0">
-      <select id="speed" data-tip="**Playback speed**">
+      <input type="range" id="seek" aria-label="Replay position" min="0" max="100" value="0">
+      <select id="speed" aria-label="Playback speed" data-tip="**Playback speed**">
         <option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option>
         <option value="2">2×</option><option value="4">4×</option><option value="8">8×</option>
         <option value="16">16×</option><option value="32">32×</option><option value="64">64×</option>
       </select>
-      <button id="btnRewind" class="icon" data-tip="**Rewind**&#10;Freeze the live game and watch the last 10 s again in slow motion,&#10;with the bots' brains. Then go back to live.&#10;Key `←` 5 s · `Backspace` 10 s">⏪</button>
-      <button id="btnLive" class="primary" data-tip="**Back to live**&#10;The live game carries on from where you rewound.&#10;Playing up to the end goes live too.&#10;Key `Enter`">● Live <kbd>Enter</kbd></button>
+      <button id="btnRewind" aria-label="Rewind 10 seconds" data-tip="**Rewind**&#10;Freeze the live game and watch the last 10 s again in slow motion,&#10;with the bots' brains. Then go back to live.&#10;Key `←` 5 s · `Backspace` 10 s"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v14l-9-7zm9 0v14l-9-7z"/></svg>10 s</button>
+      <button id="btnLive" class="primary" data-tip="**Back to live**&#10;The live game carries on from where you rewound.&#10;Playing up to the end goes live too.&#10;Key `Enter`">Back to live <kbd>Enter</kbd></button>
+      <button id="btnResults" class="hidden"></button>
       <button id="btnExtend" class="primary hidden" data-tip="**Keep it going**&#10;When the recording ends, the bots carry on playing live.&#10;From then on every bot has **10 lives**:&#10;the last one left wins.">Keep it going ∞</button>
     </div>
     <div id="camCtl" class="seg" data-tip="**Camera**&#10;**Click** a cell or a leaderboard row to follow it.&#10;**Drag** to pan, **scroll** to zoom.">
@@ -88,29 +89,29 @@
 <div id="menu" class="modal">
   <div class="card start">
     <h1>Agarium</h1>
-    <p class="sub">Eat smaller cells, run from bigger ones. You against a crowd of bots, each running its own AI strategy.</p>
+    <p class="sub">Eat smaller cells, dodge bigger ones and grow to take the lead.</p>
     <div id="mGame" class="hidden">
       <div class="mrow">
         <button id="btnResume" class="primary big">Resume <kbd>Esc</kbd></button>
-        <button id="btnNew" class="big" data-tip="**New game**&#10;Start over on a fresh map.">New game</button>
       </div>
       <div class="mrow small">
-        <span class="hint">This game:</span>
-        <button id="btnWatch" class="play-only" data-tip="**Watch replay**&#10;Replay this game from the start, with analysis and bot brains.">Watch replay</button>
+        <span class="hint">Current match</span>
+        <button id="btnWatch" class="play-only" data-tip="**Watch replay**&#10;Replay this game from the start, with analysis and bot brains.">Replay from start</button>
         <button id="btnSave" class="play-only" data-tip="**Save replay**&#10;Download this game as a .agarium file.&#10;Every move is stored; it replays exactly.">Save replay</button>
         <button id="btnMReport" data-tip="**Report**&#10;Charts and stats for this game.&#10;Key `R`">Report</button>
       </div>
     </div>
     <div class="paths">
-      <button id="btnStart" class="path primary" data-tip="**Play**&#10;You against the bots."><b>Play <kbd>Enter</kbd></b><span>You against a crowd of bots.</span></button>
-      <button id="btnSample" class="path" data-tip="**Watch**&#10;A live bot match, no human in it.&#10;Click any cell to follow it and see how it thinks."><b>Watch</b><span>A live bot match. Follow any bot and see how it thinks.</span></button>
-      <button id="btnLab" class="path"><b>Train</b><span id="labCard">Evolve a strategy with a genetic search, right here in the browser.</span></button>
+      <button id="btnStart" class="path primary" data-tip="**Play**&#10;You against the bots."><b><span id="playLabel">Play</span> <kbd>Enter</kbd></b><span>You against a crowd of bots.</span></button>
+      <button id="btnSample" class="path" data-tip="**Watch**&#10;A live bot match, no human in it.&#10;Click any cell to follow it and see how it thinks."><b>Watch</b><span>Follow a live match and see how bots think.</span></button>
+      <button id="btnOpen" class="path"><b>Open replay</b><span>Choose or drop a .agarium file.</span></button>
+      <input type="file" id="file" accept=".agarium" hidden>
     </div>
     <div id="mStart">
       <div class="controls"><span><kbd>Mouse</kbd> move</span><span><kbd>Space</kbd> split</span><span><kbd>W</kbd> shoot mass</span><span><kbd>P</kbd> pause</span></div>
     </div>
     <details id="custom">
-      <summary>Custom game <span class="hint">bots, seed, bot speed (for Play and Watch)</span></summary>
+      <summary>Custom game <span class="hint">Bots, seed and speed for Play and Watch</span></summary>
       <div class="pickhead">
         <label data-tip="**Opponents**&#10;How many bots play, spread evenly over the strategies that are on (the first ones get one more when it doesn’t divide).">Opponents <input type="number" id="opponents" value="200" min="1" max="2000"></label>
         <span id="pickSum" class="hint"></span>
@@ -122,8 +123,16 @@
         <label data-tip="**Bot think interval**&#10;Bots decide every N ticks (25 ticks = 1 s).&#10;Higher = cheaper, but slower reactions.">Bot think interval <input type="number" id="think" value="4" min="1" max="25"></label>
       </div>
     </details>
+    <div id="labLinks">
+      <h2>Strategy lab</h2>
+      <div class="paths">
+        <button id="btnLab" data-lab="train" class="path"><b>Train</b><span id="labCard">Improve a bot over many games.</span></button>
+        <button data-lab="compare" class="path"><b>Compare</b><span>Run matched games and compare scores.</span></button>
+        <button data-lab="mine" class="path"><b>My strategies</b><span>Manage, import or share your bots.</span></button>
+      </div>
+    </div>
     <p id="menuErr" class="err"></p>
-    <footer><label class="linkish" data-tip="**Open a replay**&#10;A saved .agarium file. Or drop it anywhere.">Open a replay<input type="file" id="file" accept=".agarium" hidden></label> · <a href="https://github.com/vonox7/agarium" target="_blank" rel="noopener">Source on GitHub</a> · everything runs in your browser</footer>
+    <footer><a href="https://github.com/vonox7/agarium" target="_blank" rel="noopener">Source on GitHub</a> · everything runs in your browser</footer>
   </div>
 </div>
 
@@ -137,11 +146,12 @@
 
 <div id="lab" class="modal hidden">
   <div class="card wide lab">
-    <button id="btnCloseLab" class="close">✕</button>
+
     <div class="labhead">
-      <h2>Training lab</h2>
+      <button id="btnCloseLab">← Menu</button>
+      <h2>Strategy lab</h2>
       <div id="labTabs" class="seg tabs"><button data-tab="train" class="on">Train</button><button data-tab="compare">Compare</button><button data-tab="mine">My strategies <i id="labMineN"></i></button></div>
-      <p class="sub">The bot plays real games with small changes tried in both directions, and keeps moving the way that wins more. Runs until you pause it; continue any time.</p>
+      <button id="labResume" class="hidden">Resume</button>
     </div>
     <section data-pane="train" class="labgrid">
       <aside>
@@ -228,7 +238,14 @@
 
 <div id="report" class="modal hidden">
   <div class="card wide">
-    <button id="btnCloseReport" class="close">✕</button>
+    <nav id="reportNav" aria-label="Match report">
+      <button id="btnCloseReport">← Back</button>
+      <button data-jump="summary">Overview</button>
+      <button data-jump="trends">Mass charts</button>
+      <button data-jump="matchups">Matchups</button>
+      <button data-jump="players">Players</button>
+      <button data-jump="kills">Eliminations</button>
+    </nav>
     <div id="reportBody"></div>
   </div>
 </div>

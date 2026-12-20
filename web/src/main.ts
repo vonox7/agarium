@@ -65,7 +65,7 @@ async function boot(): Promise<void> {
   bindUi();
   onStrategiesChange(renderBotPick);
   renderBotPick();
-  initLab({ W, pool, openReplay, play: (roster) => startGame(false, roster), status: (t) => { $('#labCard').textContent = t || 'Evolve a strategy with a genetic search, right here in the browser.'; if (W) applyPause(); } });
+  initLab({ W, pool, openReplay, play: (roster) => startGame(false, roster), status: (t) => { $('#labCard').textContent = t || 'Improve a bot over many games.'; if (W) applyPause(); } });
   startDemo();
   const first = route();
   withoutHistory(() => { showMenu(); goTo(first); });
@@ -78,7 +78,9 @@ async function boot(): Promise<void> {
 function goTo(r: string): void {
   if (r === 'play' || r === 'watch') {
     const watch = r === 'watch';
-    if ((mode === 'play' && botsOnly() === watch) || (rewound && watch)) closeModals(); else startGame(watch);
+    if ((mode === 'play' && botsOnly() === watch) || (rewound && watch)) closeModals();
+    else if (mode === 'demo' || mode === 'idle') startGame(watch);
+    else showMenu(); // A previous match in browser history cannot be restored.
   } else if (r === 'replay') {
     if (mode === 'replay') closeModals(); else showMenu();
   } else if (r === 'report') {
@@ -92,11 +94,11 @@ function goTo(r: string): void {
     applyPause();
   } else if (r.startsWith('s=')) {
     // A shared strategy: offer to add it (My strategies).
+    $('#report').classList.add('hidden');
     if (openShared(`#${r}`)) { $('#menu').classList.add('hidden'); applyPause(); } else showMenu();
   } else {
     // The menu: alone at the start, or over the running game.
-    closeModals();
-    if (mode === 'play' || mode === 'replay') showMenu();
+    showMenu();
   }
   // The route may have been normalized (e.g. a replay link with no replay): keep the URL in step.
   syncRoute();
@@ -130,8 +132,15 @@ let liveSpeed = 1;
 /** Slow motion right after a rewind. */
 const REWIND_SPEED = 0.25;
 
+let replayOrigin = '';
+let reportFromMenu = false;
+
 function setMode(m: Mode, rewind = false): void {
   mode = m;
+  replayOrigin = '';
+  $('#btnResults').classList.add('hidden');
+  $('#labResume').classList.toggle('hidden', m !== 'play' && m !== 'replay');
+  $('#labResume').textContent = m === 'replay' ? 'Resume replay' : 'Resume game';
   players = m === 'idle' ? [] : json<PlayerMeta[]>(W.names());
   // A live game with no human in it is only watched.
   spectating = botsOnly();
@@ -140,6 +149,7 @@ function setMode(m: Mode, rewind = false): void {
   rewound = rewind;
   cellBrain = shownBrain = null;
   $<HTMLSelectElement>('#speed').value = String(json<Hud>(W.hud()).speed ?? 1);
+  $('#btnExtend').textContent = 'Keep it going ∞';
   $('#btnExtend').classList.add('hidden');
   $('#winner').classList.add('hidden');
   syncBodyClass();
@@ -287,7 +297,7 @@ function renderBotPick(): void {
     const a = b.dataset.algo!;
     const what = a === 'field' || a === 'tracker' || a === 'pursuit' ? algorithmTip(a)
       : a === 'neural' ? '**Algorithms:** {neural} and {radar}\nTwo small neural nets.'
-      : a === 'mine' ? '**My strategies**\nBots you trained or imported in the Training lab.'
+      : a === 'mine' ? '**My strategies**\nBots you trained or imported in the Strategy lab.'
       : '**Baseline**\n{random}: moves at random. Any real strategy must beat it.';
     b.dataset.tip = `${what}\n\n**Click** to turn the whole row on or off`;
   }
@@ -352,7 +362,13 @@ async function openReplay(bytes: Uint8Array): Promise<void> {
   new Uint8Array(W.memory.buffer, ptr, bytes.length).set(bytes);
   const r = W.load_replay();
   if (r < 0) return showMenu(str(-r));
+  const from = route();
   await analyze();
+  if (from === 'train' || from.startsWith('compare')) {
+    replayOrigin = from;
+    $('#btnResults').textContent = from === 'train' ? '← Training' : '← Results';
+    $('#btnResults').classList.remove('hidden');
+  }
 }
 
 /** Re-simulates the whole replay in chunks (keyframes + statistics) with a progress bar. */
@@ -391,11 +407,18 @@ async function preprocessAll(): Promise<void> {
 }
 
 function showMenu(err = ''): void {
+  $('#lab').classList.add('hidden');
+  $('#report').classList.add('hidden');
   $('#menuErr').textContent = err;
+  $('#menu .card').scrollTop = 0;
   const inGame = mode === 'play' || mode === 'replay';
   $('#mGame').classList.toggle('hidden', !inGame);
   $('#mStart').classList.toggle('hidden', inGame);
-  $('#btnStart').classList.toggle('hidden', inGame);
+  $('#playLabel').textContent = inGame ? 'Play new game' : 'Play';
+  $('#btnStart kbd').classList.toggle('hidden', inGame);
+  $('#btnStart').classList.toggle('primary', !inGame);
+  $('#btnResume').innerHTML = (mode === 'replay' ? 'Resume replay' : 'Resume game') + ' <kbd>Esc</kbd>';
+  $('#btnSample b').textContent = inGame ? 'Watch new match' : 'Watch';
   $('#menu').classList.toggle('dim-bg', inGame);
   $('#menu').classList.remove('hidden');
   hideTip();
@@ -414,15 +437,27 @@ function anyModalOpen(): boolean {
   return [...document.querySelectorAll('.modal')].some((m) => !m.classList.contains('hidden'));
 }
 
-/** The sim runs unless the user paused, (while playing) a dialog covers the
- *  game, the training lab is open, or a training runs behind the start screen's
- *  background match (it would only take CPU from the training). */
+// Keep the exact match or replay position while browsing another view.
 function applyPause(): void {
-  const labOpen = !$('#lab').classList.contains('hidden');
-  W.set_paused(paused || (mode === 'play' && anyModalOpen()) || labOpen || ((mode === 'idle' || mode === 'demo') && trainingRunning()) ? 1 : 0);
-  $('#btnPlay').textContent = paused ? '▶' : '⏸';
-  $('#btnPause').textContent = paused ? '▶' : '⏸';
+  const inMatch = mode === 'play' || mode === 'replay';
+  const covered = inMatch ? anyModalOpen() : !$('#lab').classList.contains('hidden') || trainingRunning();
+  W.set_paused(paused || covered ? 1 : 0);
+  for (const id of ['#btnPlay', '#btnPause']) {
+    const button = $(id);
+    const label = paused ? 'Resume' : 'Pause';
+    button.setAttribute('aria-label', label);
+    button.dataset.tip = `**${label}**\nKey \`${id === '#btnPause' ? 'P' : 'Space'}\``;
+    button.querySelector('path')!.setAttribute('d', paused ? 'M5 3v14l11-7z' : 'M4 3h4v14H4zm8 0h4v14h-4z');
+  }
   $('#paused').classList.toggle('hidden', !(paused && mode === 'play'));
+}
+
+function togglePlayback(): void {
+  if (paused && mode === 'replay' && !rewound) {
+    const current = json<Hud>(W.hud());
+    if (current.tick >= current.end) W.seek(0);
+  }
+  setPaused(!paused);
 }
 
 function setPaused(p: boolean): void {
@@ -430,18 +465,48 @@ function setPaused(p: boolean): void {
   applyPause();
 }
 
+function dismissOverlay(): void {
+  if (!$('#lab').classList.contains('hidden') || (reportFromMenu && !$('#report').classList.contains('hidden'))) goTo('');
+  else closeModals();
+}
+
+// Several sections can share the last scroll position in a short report.
+let reportJump: { button: HTMLButtonElement; top: number } | null = null;
+function updateReportNav(): void {
+  const body = $('#reportBody');
+  const top = body.getBoundingClientRect().top + 32;
+  const buttons = [...document.querySelectorAll<HTMLButtonElement>('#reportNav [data-jump]')];
+  let active = buttons[0];
+  for (const b of buttons) {
+    if ($('#report-' + b.dataset.jump).getBoundingClientRect().top <= top) active = b;
+  }
+  if (body.scrollTop > 0 && body.scrollTop + body.clientHeight >= body.scrollHeight - 1) active = buttons[buttons.length - 1];
+  if (reportJump?.top === body.scrollTop) active = reportJump.button;
+  else reportJump = null;
+  for (const b of buttons) {
+    if (b === active) b.setAttribute('aria-current', 'location');
+    else b.removeAttribute('aria-current');
+  }
+}
+
 function openReport(): void {
   if (mode !== 'play' && mode !== 'replay') return;
+  reportFromMenu = !$('#menu').classList.contains('hidden');
   const data = json<Report>(W.report());
   if (!data.agents) return;
   $('#menu').classList.add('hidden');
   $('#report').classList.remove('hidden');
+  reportJump = null;
+  $('#reportBody').scrollTop = 0;
+  hideTip();
+  $('#btnCloseReport').textContent = reportFromMenu ? '← Menu' : mode === 'replay' ? '← Replay' : '← Game';
   applyPause();
   setRoute('report');
   renderReport($('#reportBody'), data, players, {
-    follow: (id) => { closeModals(); if (canWatch()) followPlayer(id); },
+    follow: canWatch() ? (id) => { closeModals(); followPlayer(id); } : null,
     seek: mode === 'replay' ? (tick, id) => { W.seek(tick); followPlayer(id); setPaused(true); closeModals(); } : null,
   });
+  updateReportNav();
 }
 
 function download(bytes: Uint8Array, name: string): void {
@@ -521,7 +586,7 @@ function giveUp(): void {
 
 function bindUi(): void {
   $('#btnStart').onclick = () => startGame();
-  $('#btnNew').onclick = () => startGame(botsOnly() || rewound);
+  $('#btnOpen').onclick = () => $('#file').click();
   $('#opponents').onkeydown = (e) => { if (e.key === 'Enter') startGame(); };
   $('#opponents').oninput = syncBotPick;
   $('#botPick').onclick = (e) => {
@@ -545,14 +610,25 @@ function bindUi(): void {
   $('#btnHelp').onclick = () => $('#legend').classList.toggle('hidden');
   $('#btnCloseLegend').onclick = () => $('#legend').classList.add('hidden');
   $('#btnSample').onclick = () => startGame(true);
-  $('#btnLab').onclick = () => { $('#menu').classList.add('hidden'); openLab(); applyPause(); };
-  $('#btnCloseLab').onclick = closeModals;
+  for (const b of document.querySelectorAll<HTMLButtonElement>('[data-lab]')) b.onclick = () => goTo(b.dataset.lab!);
+  $('#btnResults').onclick = () => goTo(replayOrigin);
+  $('#btnCloseLab').onclick = () => goTo('');
+  $('#labResume').onclick = closeModals;
   $('#btnResume').onclick = closeModals;
   $('#btnMenu').onclick = () => showMenu();
   $('#btnReport').onclick = openReport;
   $('#btnMReport').onclick = openReport;
-  $('#btnCloseReport').onclick = closeModals;
-  $('#report').onclick = (e) => { if ((e.target as HTMLElement).id === 'report') closeModals(); };
+  $('#btnCloseReport').onclick = dismissOverlay;
+  $('#reportBody').onscroll = updateReportNav;
+  for (const b of document.querySelectorAll<HTMLButtonElement>('[data-jump]')) {
+    b.onclick = () => {
+      if (b.dataset.jump === 'summary') $('#reportBody').scrollTop = 0;
+      else $('#report-' + b.dataset.jump).scrollIntoView({ block: 'start' });
+      reportJump = { button: b, top: $('#reportBody').scrollTop };
+      updateReportNav();
+    };
+  }
+  $('#report').onclick = (e) => { if ((e.target as HTMLElement).id === 'report') dismissOverlay(); };
   $('#btnPause').onclick = () => setPaused(!paused);
   $('#btnRetry').onclick = retry;
   $('#btnRejoin').onclick = retry;
@@ -588,9 +664,9 @@ function bindUi(): void {
     showIntents = intentBox.checked;
     localStorage.setItem('intents', showIntents ? '1' : '0');
   };
-  $('#btnPlay').onclick = () => setPaused(!paused);
+  $('#btnPlay').onclick = togglePlayback;
   const speed = $<HTMLSelectElement>('#speed');
-  speed.onchange = () => W.set_speed(+speed.value);
+  speed.onchange = () => { W.set_speed(+speed.value); speed.blur(); };
   const seek = $<HTMLInputElement>('#seek');
   seek.oninput = () => W.seek(+seek.value);
   // pointerdown, not click: the list is re-rendered several times a second,
@@ -612,14 +688,18 @@ function bindUi(): void {
 
   addEventListener('keydown', (e) => {
     const t = e.target as HTMLElement;
-    if ((t instanceof HTMLInputElement && t.type !== 'range' && t.type !== 'checkbox') || t instanceof HTMLSelectElement) return;
     const menuOpen = !$('#menu').classList.contains('hidden');
     if (rewinding) return;
     if (e.key === 'Escape') {
-      if (anyModalOpen()) { if (mode === 'play' || mode === 'replay' || !$('#lab').classList.contains('hidden')) closeModals(); }
+      if (!$('#legend').classList.contains('hidden') && !anyModalOpen()) {
+        $('#legend').classList.add('hidden');
+        return;
+      }
+      if (anyModalOpen()) { if (mode === 'play' || mode === 'replay' || !$('#lab').classList.contains('hidden')) dismissOverlay(); }
       else showMenu();
       return;
     }
+    if ((t instanceof HTMLInputElement && t.type !== 'range' && t.type !== 'checkbox') || t instanceof HTMLSelectElement) return;
     if (menuOpen) {
       if (e.key === 'Enter' && t.tagName !== 'BUTTON' && t.tagName !== 'SUMMARY') {
         if (mode === 'play' || mode === 'replay') closeModals(); else startGame();
@@ -642,7 +722,7 @@ function bindUi(): void {
       }
     } else if (mode === 'replay' && hud) {
       const step = hud.rate * 5;
-      if (e.code === 'Space') { setPaused(!paused); e.preventDefault(); }
+      if (e.code === 'Space') { togglePlayback(); e.preventDefault(); }
       if (e.code === 'ArrowRight' || e.code === 'ArrowLeft' || (rewound && e.code === 'Backspace')) {
         const delta = e.code === 'ArrowRight' ? step : e.code === 'Backspace' ? -2 * step : -step;
         W.seek(Math.max(0, hud.tick + delta));
@@ -791,6 +871,16 @@ function easeBrain(dt: number): void {
     t.terms.forEach((tt, i) => { const st = s.terms[i]; for (let j = 1; j < 4; j++) st[j] = (st[j] as number) + ((tt[j] as number) - (st[j] as number)) * k; });
     mix(s.dir, t.dir);
     s.split = t.split; s.threatened = t.threatened; s.walls = t.walls;
+  } else if (s.type === 'pursuit' && t.type === 'pursuit') {
+    // Turn along the shorter arc, keeping the arrow full length even on a reversal.
+    const a = Math.atan2(s.dir[1], s.dir[0]);
+    const delta = Math.atan2(t.dir[1], t.dir[0]) - a;
+    const angle = a + k * Math.atan2(Math.sin(delta), Math.cos(delta));
+    s.dir = [Math.cos(angle), Math.sin(angle)];
+    mix(s.food, t.food);
+    s.lead = t.lead;
+    s.target = t.target;
+    s.split = t.split;
   } else if (s.type === 'net' && t.type === 'net') {
     mix(s.x, t.x); mix(s.h, t.h); mix(s.y, t.y); mix(s.arrows, t.arrows); mix(s.dir, t.dir);
   } else if (s.type === 'radar' && t.type === 'radar') {
@@ -955,8 +1045,8 @@ function updateHud(n: number): void {
   if (mode === 'replay') {
     const seek = $<HTMLInputElement>('#seek');
     seek.max = String(hud.end);
-    if (document.activeElement !== seek) seek.value = String(hud.tick);
-    $('#time').textContent = rewound ? `${fmtTime(hud.tick / hud.rate)} · live ${fmtTime(hud.end / hud.rate)}` : `${fmtTime(hud.tick / hud.rate)} / ${fmtTime(hud.end / hud.rate)}`;
+    if (!seek.matches(':active')) seek.value = String(hud.tick);
+    $('#time').textContent = rewound ? `${fmtTime(Math.ceil((hud.end - hud.tick) / hud.rate))} to live` : `${fmtTime(hud.tick / hud.rate)} / ${fmtTime(hud.end / hud.rate)}`;
     // Rewound: caught up with the frozen live game, so it carries on.
     if (rewound && !paused && hud.tick >= hud.end) goLive();
     else if (hud.tick >= hud.end && !paused) setPaused(true);

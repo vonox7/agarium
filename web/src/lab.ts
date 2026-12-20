@@ -243,9 +243,13 @@ export function openLab(tab?: string): void {
 
 let currentTab = 'train';
 function showTab(tab: string): void {
+  if (currentTab !== tab) $('.card.lab').scrollTop = 0;
   currentTab = tab;
   setRoute(tab === 'compare' ? compareRoute() : tab);
-  for (const b of document.querySelectorAll<HTMLElement>('#labTabs [data-tab]')) b.classList.toggle('on', b.dataset.tab === tab);
+  for (const b of document.querySelectorAll<HTMLElement>('#labTabs [data-tab]')) {
+    b.classList.toggle('on', b.dataset.tab === tab);
+    b.setAttribute('aria-pressed', String(b.dataset.tab === tab));
+  }
   for (const p of document.querySelectorAll<HTMLElement>('#lab [data-pane]')) p.classList.toggle('hidden', p.dataset.pane !== tab);
   hideTip();
   if (tab === 'train') { syncForm(); draw(); renderGen(); }
@@ -1217,12 +1221,12 @@ function renderMine(): void {
       <td>${s.score != null ? `${s.score.toFixed(2)}×` : '–'}</td>
       <td class="hint">${date(s.saved)}</td>
       <td class="acts">
-        <button data-act="play" data-name="${esc(s.name)}" data-tip="**Play against it**\nA game with 40 of these among the usual bots.">Play against</button>
+        <button data-act="play" data-name="${esc(s.name)}" data-tip="**Play against it**\nPlay against this strategy alongside the built-in bots.">Play against</button>
         <button data-act="compare" data-name="${esc(s.name)}" data-tip="**Compare**\nAgainst the built-in strategies, in the Compare tab.">Compare</button>
         <button data-act="train" data-name="${esc(s.name)}" data-tip="**Train more**\nA new training run starting from this strategy.">Train more</button>
         <button data-act="share" data-name="${esc(s.name)}" data-tip="**Copy a share link**\nAnyone opening it can add this strategy.">Share link</button>
-        <button data-act="download" data-name="${esc(s.name)}" data-tip="**Download** as a .genome file">⇩</button>
-        <button data-act="delete" data-name="${esc(s.name)}" class="danger" data-tip="**Delete** from this browser">✕</button>
+        <button data-act="download" data-name="${esc(s.name)}" data-tip="**Download** as a .genome file">Download</button>
+        <button data-act="delete" data-name="${esc(s.name)}" class="danger" data-tip="**Delete** from this browser">Delete</button>
       </td></tr>`).join('')}</table>`;
 }
 
@@ -1259,6 +1263,6 @@ function mineAction(act: string, name: string, b: HTMLElement): void {
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   } else if (act === 'delete') {
     if (b.dataset.sure) removeStrategy(name);
-    else { b.dataset.sure = '1'; b.textContent = 'Delete?'; setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = '✕'; } }, 2500); }
+    else { b.dataset.sure = '1'; b.textContent = 'Delete?'; setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = 'Delete'; } }, 2500); }
   }
 }

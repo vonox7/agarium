@@ -63,13 +63,14 @@ export function drawBrain(panel: HTMLElement, getData: () => Brain | null): void
   }
   panelTips.length = 0;
   const dpr = Math.min(devicePixelRatio || 1, 2);
+  panel.classList.toggle('pursuit', d.type === 'pursuit');
+  panel.classList.toggle('netview', d.type === 'radar' || d.type === 'net');
   const w = canvas.clientWidth, h = canvas.clientHeight;
   if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
   const title = panel.querySelector<HTMLElement>('.btitle')!;
   const isNet = d.type === 'radar' || d.type === 'net';
-  panel.classList.toggle('netview', isNet);
   if (d.type !== last) { liveHover = livePin = null; }
   if (isNet) {
     if (last !== d.type) {
@@ -91,20 +92,8 @@ export function drawBrain(panel: HTMLElement, getData: () => Brain | null): void
     liveLayout = null;
     if (liveInfoHtml) { liveInfoHtml = ''; info.innerHTML = ''; info.classList.add('hidden'); }
     if (d.type === 'pursuit') {
-      title.textContent = 'Pursuit';
-      const r = Math.min(46, h * 0.35, w * 0.14);
-      ctx.save();
-      ctx.translate(r + 12, h / 2);
-      ctx.strokeStyle = '#56608a';
-      ctx.beginPath(); ctx.arc(0, 0, r, 0, 2 * Math.PI); ctx.stroke();
-      cellArrow(ctx, 0, 0, d.dir[0], d.dir[1], r, '#56cadd', 3, 9);
-      ctx.fillStyle = '#dfe7ff';
-      ctx.font = '600 14px system-ui';
-      ctx.textAlign = 'left';
-      ctx.fillText(raceLabel(d), r + 18, 0);
-      ctx.font = '12px system-ui';
-      ctx.fillText(d.split ? 'Aiming at prey' : 'Estimated lead over threats', r + 18, 22);
-      ctx.restore();
+      if (last !== d.type) title.innerHTML = `<span class="tt" data-tip="${esc(explain('pursuit')! + '\n\nLonger cyan bars mean more food per second. The white arrow shows the chosen route. Lead is the smallest time advantage over predators along that route.')}">Pursuit</span>`;
+      drawPursuit(d, w, h);
       last = d.type;
       return;
     }
@@ -264,10 +253,52 @@ function caption(c: CanvasRenderingContext2D, text: string, x: number, y: number
   addTip(worldTips, c, text, x, y);
 }
 
-function raceLabel(d: Extract<Brain, { type: 'pursuit' }>): string {
-  if (d.split) return 'Split attack';
-  if (d.lead >= 99) return 'No nearby threat';
-  return d.lead.toFixed(2) + ' s';
+type Pursuit = Extract<Brain, { type: 'pursuit' }>;
+
+function raceLabel(d: Pursuit): string {
+  if (d.split) return 'Safe landing';
+  if (d.lead >= 99) return 'No threat on route';
+  return `${Math.abs(d.lead).toFixed(2)} s ${d.lead < 0 ? 'behind' : 'ahead'}`;
+}
+
+function drawPursuit(d: Pursuit, w: number, h: number): void {
+  const r = Math.min(48, h / 2 - 4, w / 5);
+  if (r <= 0) return;
+  ctx.save();
+  ctx.translate(r + 5, h / 2);
+  const peak = Math.max(...d.food, 0.001);
+  ctx.lineWidth = 5;
+  ctx.lineCap = 'round';
+  for (const [i, score] of d.food.entries()) {
+    ctx.save();
+    ctx.rotate(i * 2 * Math.PI / d.food.length);
+    for (const track of [true, false]) {
+      if (!track && !score) continue;
+      ctx.strokeStyle = track ? '#283654' : '#56cadd';
+      ctx.beginPath();
+      ctx.moveTo(r * 0.43, 0);
+      ctx.lineTo(r * (0.43 + 0.5 * (track ? 1 : score / peak)), 0);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  ctx.shadowColor = '#070a14';
+  ctx.shadowBlur = 4;
+  cellArrow(ctx, 0, 0, ...d.dir, r, '#fff', 3, 10);
+  ctx.shadowBlur = 0;
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#dfe7ff';
+  ctx.font = '600 15px system-ui';
+  const actions = { food: peak > 0.001 ? 'Foraging' : 'Exploring', prey: 'Chasing prey', virus: 'Targeting a virus', split: 'Split attack' };
+  const x = r + 22;
+  ctx.fillText(actions[d.target], x, -17);
+  ctx.font = '13px system-ui';
+  ctx.fillStyle = d.lead < 0 ? '#ff8095' : '#b5c3e3';
+  ctx.fillText(raceLabel(d), x, 5);
+  ctx.fillStyle = '#56cadd';
+  ctx.font = '12px system-ui';
+  ctx.fillText(d.split ? 'Aiming at prey' : 'Food by direction', x, 32);
+  ctx.restore();
 }
 
 /**
@@ -305,7 +336,7 @@ export function drawBrainOnCell(c: CanvasRenderingContext2D, cx: number, cy: num
     caption(c, `merge ${(g[2] ?? 1).toFixed(2)} · split ${d.y[0] > 0 ? 'yes' : 'no'}`, cx, cy + r0 + 4 * 8 * dpr + 14 * dpr, '#dfe7ff', dpr);
   } else if (d.type === 'pursuit') {
     pulls([], d.dir);
-    caption(c, raceLabel(d), cx, cy + r0 + 14 * dpr, '#56cadd', dpr);
+    caption(c, d.split ? 'Split attack' : raceLabel(d), cx, cy + r0 + 14 * dpr, d.lead < 0 ? '#ff8095' : '#56cadd', dpr);
   } else if (d.type === 'field') {
     pulls(d.terms.map(([n, x, y, w]) => ({ n, x: x * w, y: y * w })), d.dir);
     const state = d.split ? 'split attack!' : d.threatened ? 'threatened' : 'safe';

@@ -82,7 +82,7 @@ pub struct PursuitBot {
     scan: Scan,
     /// Last heading (index), to break near-ties the same way as before.
     last: usize,
-    note: Option<(V2, f32, f32, bool)>,
+    note: Option<(V2, f32, f32, &'static str, [f32; HEADINGS])>,
     /// Food per heading of the last food read.
     bins: Option<[f32; HEADINGS]>,
     /// Buffer for the threats of a think.
@@ -172,7 +172,7 @@ impl Agent for PursuitBot {
                     theirs > margin + 0.4
                 });
                 if safe {
-                    self.note = Some((p.pos, 0.0, 0.0, true));
+                    self.note = Some((p.pos, 0.0, 0.0, "split", [0.0; HEADINGS]));
                     self.threats = threats;
                     return Action::toward(p.pos).with_split(true);
                 }
@@ -239,7 +239,8 @@ impl Agent for PursuitBot {
             if pops { s.viruses.iter().filter(|v| (v.0 - c).len() < reach_max + v.1).copied().collect() } else { Vec::new() };
         let mut best: (f32, V2, f32, f32) = (f32::MIN, c, 0.0, 0.0);
         let mut best_h = self.last;
-        let mut judge = |to: V2, value: f32, h: Option<usize>| {
+        let mut target = "food";
+        let mut judge = |to: V2, value: f32, h: Option<usize>, kind| {
             let to = s.clamp(to, br);
             let t = (to - c).len() / s.speed;
             // The race only lowers a score: skip it when even a safe spot
@@ -275,6 +276,7 @@ impl Agent for PursuitBot {
             let score = gain * keep * (1.0 - 0.9 * at_risk) - danger * risk + if risk == 0.0 { comfort * (lead - margin).min(2.0) } else { 0.0 };
             if score > best.0 {
                 best = (score, to, lead, value);
+                target = kind;
                 if let Some(h) = h {
                     best_h = h;
                 }
@@ -284,7 +286,7 @@ impl Agent for PursuitBot {
         let richest = (0..HEADINGS).max_by(|&a, &b| food[a].total_cmp(&food[b])).unwrap();
         for h in (0..HEADINGS).map(|i| (richest + i) % HEADINGS) {
             for k in [1.0, 0.4] {
-                judge(c + self.dirs[h] * (s.speed * horizon * k + br * 0.5), food[h], Some(h));
+                judge(c + self.dirs[h] * (s.speed * horizon * k + br * 0.5), food[h], Some(h), "food");
             }
         }
         // Prey: the 6 best by mass per second to get there (each one costs a race check).
@@ -304,29 +306,30 @@ impl Agent for PursuitBot {
             }
             for &(rate, pos) in prey.iter().filter(|p| p.0 > 0.0) {
                 let t = (pos - c).len() / s.speed;
-                judge(pos, rate * (t + patience), None);
+                judge(pos, rate * (t + patience), None, "prey");
             }
         }
         if feast {
             for v in &s.viruses {
-                judge(v.0, gene(g, 8) * v.2, None);
+                judge(v.0, gene(g, 8) * v.2, None, "virus");
             }
         }
         self.last = best_h;
         self.bins = Some(bins_now);
         self.threats = threats;
         let (_, to, lead, value) = best;
-        self.note = Some((to, lead, value, false));
+        self.note = Some((to, lead, value, target, food));
         // Aim past the point so the cells keep full speed.
         let d = (to - c).norm_or(self.dirs[best_h]);
         Action::toward(c + d * ((to - c).len().max(br + 200.0)))
     }
 
     fn inspect(&self) -> Option<String> {
-        let (to, lead, value, split) = self.note?;
+        let (to, lead, value, target, food) = self.note?;
+        let split = target == "split";
         let dir = (to - self.scan.center).norm_or(self.dirs[self.last]);
         let mut j = String::new();
-        let _ = write!(j, "{{\"type\":\"pursuit\",\"dir\":[{:.4},{:.4}],\"lead\":{:.3},\"value\":{:.2},\"split\":{split}}}", dir.x, dir.y, lead.min(99.0), value);
+        let _ = write!(j, "{{\"type\":\"pursuit\",\"dir\":[{:.4},{:.4}],\"lead\":{:.3},\"value\":{:.2},\"split\":{split},\"target\":\"{target}\",\"food\":{food:?}}}", dir.x, dir.y, lead.min(99.0), value);
         Some(j)
     }
 }

@@ -59,7 +59,7 @@ export function strategyTip(strategy: string, kind?: string): string {
   const algoLine = `**Algorithm:** {${algo}}\n${ALGORITHM[algo] ?? ''}`;
   if (strategy === algo) return `**Strategy:** built-in weights\n${algoLine}`;
   const base = strategy.endsWith('-base') ? strategy.slice(0, -5) : '';
-  const own = FIELD_STRATEGY[strategy] ?? (base ? `The hand-made original of {${base}}, before training.\n{${base}} now runs a genome tuned in the Training lab; this one keeps playing for comparison.` : 'Custom weights (gene overrides or evolved).');
+  const own = FIELD_STRATEGY[strategy] ?? (base ? `The hand-made original of {${base}}, before training.\n{${base}} now runs a genome tuned in the Strategy lab; this one keeps playing for comparison.` : 'Custom weights (gene overrides or evolved).');
   return `**Strategy:** {${strategy}}\n${own}\n\n${algoLine}`;
 }
 
