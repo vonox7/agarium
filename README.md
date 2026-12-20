@@ -6,6 +6,13 @@ An eat-or-be-eaten cell game (the agar-like genre) in Rust, built for speed and 
 experimenting with AI strategies. One human against hundreds of bots, and a training lab that
 evolves new strategies, all in the browser via WebAssembly + WebGL2.
 
+## Screenshots
+
+<img width="1728" height="821" alt="image" src="https://github.com/user-attachments/assets/f24b5f5d-a6e4-4d4b-9d04-e24c8989602d" />
+
+<img width="1728" height="882" alt="image" src="https://github.com/user-attachments/assets/c0ec26a1-f95c-487b-9242-33750468527d" />
+
+
 ## Quick start
 
 ```sh
