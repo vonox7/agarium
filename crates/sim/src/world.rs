@@ -612,20 +612,8 @@ impl World {
             if !b.alive || b.kind != Kind::Cell {
                 continue;
             }
-            let (pos, r) = (b.pos, b.radius);
-            let r2 = r * r;
-            let rg = self.pellets.range(pos - V2::new(r, r), pos + V2::new(r, r));
-            let mut eaten = 0usize;
-            for gy in rg.y0..=rg.y1 {
-                for gx in rg.x0..=rg.x1 {
-                    let bucket = &mut self.pellets.buckets[gy * self.pellets.dim + gx];
-                    let before = bucket.len();
-                    bucket.retain(|p| (p.pos - pos).len2() > r2);
-                    eaten += before - bucket.len();
-                }
-            }
+            let eaten = self.pellets.eat_circle(b.pos, b.radius);
             if eaten > 0 {
-                self.pellets.count -= eaten as u32;
                 let b = &mut self.bodies[a];
                 b.mass += eaten as f32 * pm;
                 b.radius = mass_to_radius(b.mass);

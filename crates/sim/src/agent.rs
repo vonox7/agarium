@@ -100,6 +100,11 @@ impl<'a> Observation<'a> {
     pub fn for_each_pellet(&self, f: impl FnMut(&'a Pellet)) {
         self.world.pellets.for_each(self.view_min, self.view_max, f);
     }
+    /// Pellets in view as `f(position, count)`: near my center one by one,
+    /// far away grouped into lumps (see [`crate::PelletGrid::for_each_lump`]).
+    pub fn for_each_food_lump(&self, f: impl FnMut(V2, f32)) {
+        self.world.pellets.for_each_lump(self.view_min, self.view_max, self.my_center(), f);
+    }
     #[inline]
     pub fn in_view(&self, p: V2) -> bool {
         p.x >= self.view_min.x && p.x <= self.view_max.x && p.y >= self.view_min.y && p.y <= self.view_max.y

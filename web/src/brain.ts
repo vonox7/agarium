@@ -134,11 +134,11 @@ function drawField(d: BrainField, w: number, h: number): void {
   ctx.fillText(th, bx, y);
   addTip(panelTips, ctx, th, bx, y);
   ctx.fillStyle = d.split ? '#ffd24f' : '#8592b8';
-  const st = d.split ? '● split attack!' : `walls ${d.walls}/4 · memory ${d.remembered}`;
+  const st = d.split ? '● split attack!' : `walls in view ${d.walls}/4`;
   let sx = bx + ctx.measureText(th).width + 14;
   if (sx + ctx.measureText(st).width > w - 4) { sx = bx; y += 16; }
   ctx.fillText(st, sx, y);
-  addTip(panelTips, ctx, st, sx, y, d.split ? explain('split attack!') : '**walls**: map edges this bot has seen (of 4)\n**memory**: cells it remembers that are now off screen');
+  addTip(panelTips, ctx, st, sx, y, d.split ? explain('split attack!') : '**walls in view**: map edges on this bot\'s screen right now (of 4)');
 }
 
 // food = pale blue (pellets are pastel), threat = red, prey = yellow, obstacle = virus green

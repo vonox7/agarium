@@ -81,7 +81,7 @@ impl NeuralBot {
     pub fn new(genome: &[f32]) -> Self {
         let mut g = genome.to_vec();
         g.resize(N_GENES, 0.0);
-        NeuralBot { g, per: Perception::new(5.0), x: [0.0; NI], h: [0.0; NH], y: [0.0; NO] }
+        NeuralBot { g, per: Perception::steering(), x: [0.0; NI], h: [0.0; NH], y: [0.0; NO] }
     }
 
     fn forward(&mut self) {
@@ -117,7 +117,7 @@ impl Agent for NeuralBot {
         if s.n_cells == 0 {
             return Action::toward(s.center);
         }
-        let danger = squash(s.danger + s.mem_danger * 0.5);
+        let danger = squash(s.danger);
         let wall = squash(s.wall);
         let virus = squash(s.virus * 2.0);
         let size = ((s.mass.max(1.0)).log10() - 1.0) / 3.0;

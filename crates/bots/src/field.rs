@@ -10,7 +10,6 @@ pub fn genes() -> Vec<Gene> {
         Gene::new("prey", 1.0, 0.0, 8.0),
         Gene::new("threat", 4.0, 0.0, 20.0),
         Gene::new("threat_margin", 250.0, 0.0, 1200.0),
-        Gene::new("memory", 0.5, 0.0, 2.0),
         Gene::new("virus", 0.5, 0.0, 4.0),
         Gene::new("wall", 2.0, 0.0, 8.0),
         Gene::new("wall_margin", 200.0, 0.0, 800.0),
@@ -18,7 +17,6 @@ pub fn genes() -> Vec<Gene> {
         Gene::new("split_kill", 0.0, 0.0, 1.0),
         Gene::new("split_max_cells", 4.0, 1.0, 16.0),
         Gene::new("split_min_prey", 0.06, 0.0, 0.4),
-        Gene::new("forget_secs", 4.0, 0.0, 20.0),
     ]
 }
 
@@ -34,28 +32,28 @@ pub struct FieldBot {
 
 impl FieldBot {
     pub fn new(genome: &[f32], seed: u64) -> Self {
-        FieldBot { per: Perception::new(gene(genome, 12)), g: genome.to_vec(), rng: Rng::new(seed), wander: V2::ZERO, last: None }
+        FieldBot { per: Perception::new(), g: genome.to_vec(), rng: Rng::new(seed), wander: V2::ZERO, last: None }
     }
 }
 
 impl Agent for FieldBot {
     fn think(&mut self, o: &Observation) -> Action {
         let g = &self.g;
-        let s = self.per.sense(o, gene(g, 3), gene(g, 7));
+        let s = self.per.sense(o, gene(g, 3), gene(g, 6));
         if s.n_cells == 0 {
             return Action::toward(s.center);
         }
         let mut force = s.food * g[0]
             + s.prey * g[1]
-            + (s.danger + s.mem_danger * g[4]) * g[2]
-            + s.virus * g[5]
-            + s.wall * g[6]
-            + s.hide * g[8];
-        let split = g[9] > 0.5
+            + s.danger * g[2]
+            + s.virus * g[4]
+            + s.wall * g[5]
+            + s.hide * g[7];
+        let split = g[8] > 0.5
             && s.split_shot
             && !s.threatened
-            && (s.n_cells as f32) <= g[10]
-            && s.prey_ratio >= g[11];
+            && (s.n_cells as f32) <= g[9]
+            && s.prey_ratio >= g[10];
         if split {
             let p = s.prey_pos.unwrap();
             self.last = Some((s, p, true));
@@ -81,10 +79,9 @@ impl Agent for FieldBot {
             ("food", s.food, g[0]),
             ("prey", s.prey, g[1]),
             ("danger", s.danger, g[2]),
-            ("memory", s.mem_danger, g[2] * g[4]),
-            ("virus", s.virus, g[5]),
-            ("wall", s.wall, g[6]),
-            ("hide", s.hide, g[8]),
+            ("virus", s.virus, g[4]),
+            ("wall", s.wall, g[5]),
+            ("hide", s.hide, g[7]),
         ];
         let mut j = String::from("{\"type\":\"field\",\"terms\":[");
         for (k, (n, v, w)) in terms.iter().enumerate() {
@@ -93,12 +90,11 @@ impl Agent for FieldBot {
         let d = *target - s.center;
         let _ = write!(
             j,
-            "],\"dir\":[{:.4},{:.4}],\"split\":{split},\"threatened\":{},\"walls\":{},\"remembered\":{}}}",
+            "],\"dir\":[{:.4},{:.4}],\"split\":{split},\"threatened\":{},\"walls\":{}}}",
             d.norm_or(V2::ZERO).x,
             d.norm_or(V2::ZERO).y,
             s.threatened,
-            self.per.memory.walls.iter().filter(|w| w.is_some()).count(),
-            self.per.memory.cells.len()
+            s.edges
         );
         Some(j)
     }

@@ -130,12 +130,12 @@ pub fn preset(name: &str) -> Option<Spec> {
 pub fn builtin(name: &str) -> Option<Spec> {
     // Old name, kept so earlier rosters and replays still load.
     let name = if name == "glutton" { "farmer" } else { name };
-    let field = |label: &str, g: [f32; 13]| Spec { kind: "field".into(), label: label.into(), genome: g.to_vec() };
-    //                     food prey threat margin mem  virus wall wmarg hide split smax minp forget
+    let field = |label: &str, g: [f32; 11]| Spec { kind: "field".into(), label: label.into(), genome: g.to_vec() };
+    //                     food prey threat margin virus wall wmarg hide split smax minp
     Some(match name {
-        "hunter" => field("hunter", [1.0, 3.0, 4.0, 200.0, 0.5, 0.5, 2.0, 200.0, 0.0, 1.0, 4.0, 0.06, 4.0]),
-        "farmer" => field("farmer", [1.5, 0.8, 5.0, 350.0, 0.5, 0.5, 2.0, 200.0, 0.0, 0.0, 1.0, 0.06, 4.0]),
-        "coward" => field("coward", [1.0, 0.3, 10.0, 700.0, 1.0, 0.4, 2.0, 250.0, 6.0, 0.0, 1.0, 0.06, 8.0]),
+        "hunter" => field("hunter", [1.0, 3.0, 4.0, 200.0, 0.5, 2.0, 200.0, 0.0, 1.0, 4.0, 0.06]),
+        "farmer" => field("farmer", [1.5, 0.8, 5.0, 350.0, 0.5, 2.0, 200.0, 0.0, 0.0, 1.0, 0.06]),
+        "coward" => field("coward", [1.0, 0.3, 10.0, 700.0, 0.4, 2.0, 250.0, 6.0, 0.0, 1.0, 0.06]),
         "field" => Spec { kind: "field".into(), label: "field".into(), genome: defaults("field") },
         "neural" => Spec { kind: "neural".into(), label: "neural".into(), genome: neural::default_genome() },
         "radar" => Spec { kind: "radar".into(), label: "radar".into(), genome: radar::default_genome() },
@@ -153,8 +153,13 @@ pub fn upgrade_genome(kind: &str, g: Vec<f32>) -> Vec<f32> {
     let (ni, nh, no) = match kind {
         "neural" => (neural::NI, neural::NH, neural::NO),
         "radar" => return upgrade_radar(g),
-        // Their last gene was removed (virus_shot / eject_prob).
-        "field" | "random" => {
+        // Field: "memory" (4) and "forget_secs" (12) were removed, and before
+        // that the last gene ("virus_shot", 13).
+        "field" if g.len() == 13 || g.len() == 14 => {
+            return g.iter().enumerate().filter(|&(i, _)| i != 4 && i < 12).map(|(_, v)| *v).collect();
+        }
+        // Their last gene was removed (eject_prob).
+        "random" => {
             let n = genes(kind).map_or(g.len(), |v| v.len());
             return if g.len() == n + 1 { g[..n].to_vec() } else { g };
         }
@@ -189,7 +194,7 @@ pub fn upgrade_genome(kind: &str, g: Vec<f32>) -> Vec<f32> {
 }
 
 /// Genes of bots that are gone: genome files that still name them load fine.
-pub const REMOVED_GENES: &[&str] = &["virus_shot", "eject_prob"];
+pub const REMOVED_GENES: &[&str] = &["virus_shot", "eject_prob", "memory", "forget_secs"];
 
 /// Radar genomes: the current shape is kept. Older shapes, newest first:
 /// * with the "eject" unit (114 genes): that unit is dropped.
@@ -382,7 +387,10 @@ mod upgrade_tests {
         assert_eq!(s.genome[0], 2.0);
         assert!(Spec::from_text("kind = random\neject_prob = 0.2\n").is_ok());
         let list = |kind: &str, n: usize| Spec::from_text(&format!("kind = {kind}\ngenes = {}\n", vec!["0.5"; n].join(" ")));
-        assert_eq!(list("field", 14).unwrap().genome.len(), 13);
+        assert_eq!(list("field", 14).unwrap().genome.len(), 11);
+        assert_eq!(list("field", 13).unwrap().genome.len(), 11);
+        let old = Spec::from_text("kind = field\ngenes = 0 1 2 3 4 5 6 7 8 9 10 11 12\n").unwrap();
+        assert_eq!(old.genome, vec![0.0, 1.0, 2.0, 3.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0]);
         assert_eq!(list("random", 4).unwrap().genome.len(), 3);
     }
 }

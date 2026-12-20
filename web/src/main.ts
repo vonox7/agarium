@@ -621,7 +621,7 @@ function easeBrain(dt: number): void {
   if (s.type === 'field' && t.type === 'field') {
     t.terms.forEach((tt, i) => { const st = s.terms[i]; for (let j = 1; j < 4; j++) st[j] = (st[j] as number) + ((tt[j] as number) - (st[j] as number)) * k; });
     mix(s.dir, t.dir);
-    s.split = t.split; s.threatened = t.threatened; s.walls = t.walls; s.remembered = t.remembered;
+    s.split = t.split; s.threatened = t.threatened; s.walls = t.walls;
   } else if (s.type === 'net' && t.type === 'net') {
     mix(s.x, t.x); mix(s.h, t.h); mix(s.y, t.y);
   } else if (s.type === 'radar' && t.type === 'radar') {

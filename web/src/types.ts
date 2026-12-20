@@ -239,7 +239,6 @@ export interface BrainField {
   split: boolean;
   threatened: boolean;
   walls: number;
-  remembered: number;
 }
 
 export interface BrainRadar {

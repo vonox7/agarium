@@ -17,12 +17,12 @@
 //! land: when to split is the net's to learn. It splits toward where it goes.
 
 use crate::genome::Gene;
-use crate::senses::Perception;
+use crate::senses::{Perception, sector_of};
 use sim::{Action, Agent, Kind, Observation, V2, split_reach};
 use std::f32::consts::TAU;
 use std::fmt::Write;
 
-pub const SECTORS: usize = 8;
+pub const SECTORS: usize = crate::senses::SECTORS;
 /// Food weight (≈ close pellets) at which a sector counts as full when it is the richest.
 const FOOD_FULL: f32 = 4.0;
 pub const CHANNELS: [&str; 4] = ["food", "threat", "prey", "obstacle"];
@@ -135,7 +135,7 @@ impl RadarBot {
     pub fn new(genome: &[f32]) -> Self {
         let mut g = genome.to_vec();
         g.resize(N_GENES, 0.0);
-        RadarBot { g, per: Perception::new(5.0), x: [0.0; NI], h: [[0.0; NH]; SECTORS], score: [0.0; SECTORS], p: [0.0; SECTORS], dir: V2::ZERO, y: [0.0; HEADS.len()] }
+        RadarBot { g, per: Perception::radar(), x: [0.0; NI], h: [[0.0; NH]; SECTORS], score: [0.0; SECTORS], p: [0.0; SECTORS], dir: V2::ZERO, y: [0.0; HEADS.len()] }
     }
 
     /// Features of direction `s`.
@@ -192,12 +192,6 @@ impl RadarBot {
     }
 }
 
-#[inline]
-fn sector_of(d: V2) -> usize {
-    let a = d.y.atan2(d.x).rem_euclid(TAU);
-    ((a / TAU * SECTORS as f32 + 0.5) as usize) % SECTORS
-}
-
 impl Agent for RadarBot {
     fn think(&mut self, o: &Observation) -> Action {
         let s = self.per.sense(o, 250.0, 200.0);
@@ -211,13 +205,11 @@ impl Agent for RadarBot {
         let mut x = [0.0f32; NI];
 
         // Food: nearby pellets count much more than far ones (inverse square
-        // past the cell's own size), so the sectors differ clearly.
+        // past the cell's own size), so the sectors differ clearly. Summed
+        // per sector by the perception, in its pass over the food.
         let near = big.1 + 150.0;
         let food_w = |d: V2| 1.0 / (1.0 + d.len2() / (near * near));
-        o.for_each_pellet(|p| {
-            let d = p.pos - c;
-            x[idx(sector_of(d), 0)] += food_w(d);
-        });
+        x[..SECTORS].copy_from_slice(&self.per.food_sectors);
         let put_max = |x: &mut [f32; NI], d: V2, ch: usize, v: f32| {
             let i = idx(sector_of(d), ch);
             if v > x[i] {
@@ -233,7 +225,7 @@ impl Agent for RadarBot {
             let dist = (pos - c).len();
             (dist < range).then(|| (1.0 - dist / range) * (mass / small / 2.0).min(1.0).max(0.5))
         };
-        o.for_each_body(|b| {
+        for b in &self.per.seen {
             let d = b.pos - c;
             match b.kind {
                 Kind::Cell => {
@@ -256,17 +248,10 @@ impl Agent for RadarBot {
                     }
                 }
             }
-        });
-        for r in &self.per.memory.cells {
-            if !o.in_view(r.pos) {
-                if let Some(t) = threat_of(r.pos, r.mass, r.radius) {
-                    put_max(&mut x, r.pos - c, 1, t * 0.6);
-                }
-            }
         }
-        // Known walls are obstacles in their direction.
+        // Map edges on screen are obstacles in their direction.
         let m = big.1 + 500.0;
-        let w = self.per.memory.walls;
+        let w = o.visible_edges();
         for (k, dir) in [V2::new(-1.0, 0.0), V2::new(0.0, -1.0), V2::new(1.0, 0.0), V2::new(0.0, 1.0)].into_iter().enumerate() {
             if let Some(pos) = w[k] {
                 let dist = if k % 2 == 0 { (c.x - pos).abs() } else { (c.y - pos).abs() };

@@ -1,8 +1,14 @@
 // A pool of simulation workers (see worker.ts). Jobs queue up and go to the
-// next free worker; resizing takes effect as workers finish.
+// next free worker; resizing takes effect as workers finish. Low-priority
+// jobs (the lab's tests) wait behind every normal job, so they fill workers
+// that would otherwise sit idle without delaying training. They only start
+// one task later than normal jobs would (a zero timeout), so the normal jobs
+// queued in the same turn, such as the next generation right after a test
+// was started or right after the last game of a generation came back, get the
+// free workers first.
 import type { WorkerJob, WorkerResult } from './worker';
 
-type Pending = { msg: WorkerJob; resolve: (r: WorkerResult & { ok: true }) => void; reject: (e: Error) => void };
+type Pending = { msg: WorkerJob; low: boolean; resolve: (r: WorkerResult & { ok: true }) => void; reject: (e: Error) => void };
 type Slot = { w: Worker; busy: Pending | null };
 
 /** Distributive Omit, so each job variant keeps its own fields. */
@@ -12,6 +18,7 @@ export class Pool {
   private slots: Slot[] = [];
   private queue: Pending[] = [];
   private nextId = 1;
+  private lowTimer = 0;
   size: number;
   /** The user's strategies (genome texts), sent along with every job. */
   strategies = '';
@@ -37,12 +44,16 @@ export class Pool {
       return true;
     });
     this.pump();
+    this.pumpLow();
   }
 
-  run(job: JobIn): Promise<WorkerResult & { ok: true }> {
+  run(job: JobIn, low = false): Promise<WorkerResult & { ok: true }> {
     return new Promise((resolve, reject) => {
-      this.queue.push({ msg: { strategies: this.strategies, ...job, id: this.nextId++ } as WorkerJob, resolve, reject });
-      this.pump();
+      const p: Pending = { msg: { strategies: this.strategies, ...job, id: this.nextId++ } as WorkerJob, low, resolve, reject };
+      // Normal jobs go ahead of the queued low-priority ones.
+      const at = low ? -1 : this.queue.findIndex((q) => q.low);
+      if (at < 0) this.queue.push(p); else this.queue.splice(at, 0, p);
+      if (low) this.pumpLow(); else this.pump();
     });
   }
 
@@ -52,8 +63,15 @@ export class Pool {
     this.queue = [];
   }
 
-  private pump(): void {
-    while (this.queue.length) {
+  /** Start low-priority jobs on free workers, after the current task. */
+  private pumpLow(): void {
+    if (this.lowTimer) return;
+    this.lowTimer = setTimeout(() => { this.lowTimer = 0; this.pump(true); }, 0);
+  }
+
+  /** Start queued jobs on free workers; low-priority ones only when `low`. */
+  private pump(low = false): void {
+    while (this.queue.length && (low || !this.queue[0].low)) {
       let slot = this.slots.find((s) => !s.busy);
       if (!slot && this.slots.length < this.size) {
         slot = { w: new Worker('worker.js', { type: 'module' }), busy: null };
@@ -78,5 +96,6 @@ export class Pool {
     }
     if (p) { if (r.ok) p.resolve(r); else p.reject(new Error(r.error)); }
     this.pump();
+    if (this.queue.length) this.pumpLow();
   }
 }

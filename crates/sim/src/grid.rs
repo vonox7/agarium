@@ -106,24 +106,83 @@ pub struct Pellet {
 
 /// Pellets live directly in their bucket. They never move, so the grid is
 /// never rebuilt: eating is a `retain` on a few small buckets.
+///
+/// Each bucket also keeps the sum of its pellet positions, and so does each
+/// block of `BLOCK` x `BLOCK` buckets, so far-away food can be read as one
+/// lump (count at its centroid) instead of pellet by pellet: see
+/// [`PelletGrid::for_each_lump`]. Sums are recomputed from the pellets on
+/// every change (never added and subtracted), so they stay exact and
+/// deterministic.
 #[derive(Clone, Debug)]
 pub struct PelletGrid {
     pub cell: f32,
     pub dim: usize,
-    pub buckets: Vec<Vec<Pellet>>,
+    buckets: Vec<Vec<Pellet>>,
+    /// Per bucket: sum of pellet positions.
+    sums: Vec<V2>,
+    /// Per block: sum of pellet positions and count.
+    blocks: Vec<(V2, u32)>,
+    bdim: usize,
     pub count: u32,
 }
+
+/// Buckets per block side (for lumping far food).
+const BLOCK: usize = 4;
+/// A bucket (block) is read as one lump when it is at least this many bucket
+/// (block) sizes away from the asking point. Then a lump spans less than
+/// ~30° as seen from there, and its centroid stands in well for its pellets.
+/// A far bucket on the edge of the view counts when its centroid is in view.
+const LUMP_DIST: f32 = 2.0;
 
 impl PelletGrid {
     pub fn new(world: f32, cell: f32) -> Self {
         let dim = ((world / cell).ceil() as usize).max(1);
-        PelletGrid { cell, dim, buckets: vec![Vec::new(); dim * dim], count: 0 }
+        let bdim = dim.div_ceil(BLOCK);
+        PelletGrid { cell, dim, buckets: vec![Vec::new(); dim * dim], sums: vec![V2::ZERO; dim * dim], blocks: vec![(V2::ZERO, 0); bdim * bdim], bdim, count: 0 }
     }
 
     pub fn insert(&mut self, p: Pellet) {
         let r = range(self.cell, self.dim, p.pos, p.pos);
         self.buckets[r.y0 * self.dim + r.x0].push(p);
         self.count += 1;
+        self.refresh(r.x0, r.y0);
+    }
+
+    /// Removes every pellet strictly inside the circle; returns how many.
+    pub fn eat_circle(&mut self, pos: V2, r: f32) -> usize {
+        let r2 = r * r;
+        let rg = self.range(pos - V2::new(r, r), pos + V2::new(r, r));
+        let mut eaten = 0usize;
+        for gy in rg.y0..=rg.y1 {
+            for gx in rg.x0..=rg.x1 {
+                let bucket = &mut self.buckets[gy * self.dim + gx];
+                let before = bucket.len();
+                bucket.retain(|p| (p.pos - pos).len2() > r2);
+                if bucket.len() != before {
+                    eaten += before - bucket.len();
+                    self.refresh(gx, gy);
+                }
+            }
+        }
+        self.count -= eaten as u32;
+        eaten
+    }
+
+    /// Recompute the sums of bucket (x, y) and of its block.
+    fn refresh(&mut self, x: usize, y: usize) {
+        let k = y * self.dim + x;
+        self.sums[k] = self.buckets[k].iter().fold(V2::ZERO, |a, p| a + p.pos);
+        let (bx, by) = (x / BLOCK, y / BLOCK);
+        let mut sum = V2::ZERO;
+        let mut n = 0u32;
+        for yy in by * BLOCK..((by + 1) * BLOCK).min(self.dim) {
+            for xx in bx * BLOCK..((bx + 1) * BLOCK).min(self.dim) {
+                let kk = yy * self.dim + xx;
+                sum += self.sums[kk];
+                n += self.buckets[kk].len() as u32;
+            }
+        }
+        self.blocks[by * self.bdim + bx] = (sum, n);
     }
 
     #[inline]
@@ -140,6 +199,56 @@ impl PelletGrid {
                 for p in &self.buckets[row + x] {
                     if p.pos.x >= min.x && p.pos.x <= max.x && p.pos.y >= min.y && p.pos.y <= max.y {
                         f(p);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The pellets in [min, max] as `f(position, count)`: near `from` one by
+    /// one (count 1), farther away whole buckets or blocks of buckets at once
+    /// (their centroid and pellet count). For sums of smooth functions of
+    /// the distance, like a bot's food sense, this is close to visiting every
+    /// pellet, at a fraction of the cost.
+    pub fn for_each_lump(&self, min: V2, max: V2, from: V2, mut f: impl FnMut(V2, f32)) {
+        let r = self.range(min, max);
+        let inside = |x0: f32, y0: f32, size: f32| x0 >= min.x && y0 >= min.y && x0 + size <= max.x && y0 + size <= max.y;
+        let far = |x0: f32, y0: f32, size: f32| {
+            let dx = (x0 - from.x).max(from.x - (x0 + size)).max(0.0);
+            let dy = (y0 - from.y).max(from.y - (y0 + size)).max(0.0);
+            dx * dx + dy * dy >= (LUMP_DIST * size) * (LUMP_DIST * size)
+        };
+        let bsize = self.cell * BLOCK as f32;
+        for by in r.y0 / BLOCK..=r.y1 / BLOCK {
+            for bx in r.x0 / BLOCK..=r.x1 / BLOCK {
+                let (x0, y0) = (bx as f32 * bsize, by as f32 * bsize);
+                if inside(x0, y0, bsize) && far(x0, y0, bsize) {
+                    let (sum, n) = self.blocks[by * self.bdim + bx];
+                    if n > 0 {
+                        f(sum * (1.0 / n as f32), n as f32);
+                    }
+                    continue;
+                }
+                for y in (by * BLOCK).max(r.y0)..=((by + 1) * BLOCK - 1).min(r.y1) {
+                    for x in (bx * BLOCK).max(r.x0)..=((bx + 1) * BLOCK - 1).min(r.x1) {
+                        let k = y * self.dim + x;
+                        let bucket = &self.buckets[k];
+                        if bucket.is_empty() {
+                            continue;
+                        }
+                        let (x0, y0) = (x as f32 * self.cell, y as f32 * self.cell);
+                        if far(x0, y0, self.cell) {
+                            let c = self.sums[k] * (1.0 / bucket.len() as f32);
+                            if c.x >= min.x && c.x <= max.x && c.y >= min.y && c.y <= max.y {
+                                f(c, bucket.len() as f32);
+                            }
+                            continue;
+                        }
+                        for p in bucket {
+                            if p.pos.x >= min.x && p.pos.x <= max.x && p.pos.y >= min.y && p.pos.y <= max.y {
+                                f(p.pos, 1.0);
+                            }
+                        }
                     }
                 }
             }

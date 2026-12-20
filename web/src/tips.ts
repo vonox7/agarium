@@ -11,7 +11,7 @@
 //   `W`              a key cap
 
 const COLORS: Record<string, string> = {
-  food: '#96c8ff', prey: '#ffd24f', danger: '#ff5e7a', threat: '#ff5e7a', memory: '#ff9fb0',
+  food: '#96c8ff', prey: '#ffd24f', danger: '#ff5e7a', threat: '#ff5e7a',
   virus: '#55e37a', obstacle: '#55e37a', wall: '#8f7bff', hide: '#4fd1ff', decision: '#ffffff',
   hunter: '#f0525c', farmer: '#f08a34', coward: '#3e9cf0', neural: '#a66cf5', radar: '#e8559e', 'radar-base': '#8b335f',
   field: '#2fbfae', random: '#8e97ab', human: '#ffc83d', safe: '#9fb0d8', threatened: '#ff6b81',
@@ -73,13 +73,12 @@ const TERMS: Record<string, string> = {
   food: '{food}\nDirection with the most food nearby.\nLonger = more food.',
   prey: '{prey}\nPull toward **smaller** cells I can eat.\nLonger = juicier or closer.',
   danger: '{danger}\nPush **away** from bigger cells that could eat me.\nGrows fast when they get close.',
-  memory: '{memory}\nPush away from dangerous cells seen recently, now **off screen**.',
   virus: '{virus}\nPush away from viruses that would **pop** my biggest cell.',
-  wall: '{wall}\nPush away from map edges I have **already seen**.',
+  wall: '{wall}\nPush away from map edges **on screen**.',
   hide: '{hide}\nPull toward a virus big enough to **hide under**.\nSmall cells are safe there.',
   // radar channels
   threat: '{threat}\nHow close and how big the most dangerous cell in that direction is.',
-  obstacle: '{obstacle}\nViruses that would pop me, and known walls, in that direction.',
+  obstacle: '{obstacle}\nViruses that would pop me, and map edges on screen, in that direction.',
   // globals / scalars
   size: '**size**\nMy total mass, log scale.\n0 = start size · 1 ≈ 10 000 mass',
   'split shot': '**split shot**\n1 when splitting **right now** would land on a prey cell.',
@@ -94,7 +93,7 @@ const TERMS: Record<string, string> = {
   safe: '{safe}\nNothing on screen can eat this cell right now.',
   threatened: '{threatened}\nA bigger cell nearby could eat this cell.',
   'split attack!': '**Split attack!**\nSplitting to catch a smaller cell.',
-  walls: '**walls**\nHow many of the 4 map edges this bot has seen.\nIt only knows walls it has seen.',
+  walls: '**walls**\nHow many of the 4 map edges are on this bot\'s screen.\nBots only know walls they can see.',
   merge: '**merge**\nHow soon this bot’s pieces can merge.\n0 = just split · 1 = ready',
   'radar hidden': '**Glyph:** how active it is for each of the 8 directions\n(wedge = direction; right = right on screen).\n{+} cyan = active · {-} orange = negative\nThe same neuron, with the same weights, judges every direction.',
   'direction score': '**Direction scores**\nEach wedge = one direction; brighter = larger share.\nThe bot heads for the share-weighted blend of the directions ({decision} arrow).',

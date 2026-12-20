@@ -73,6 +73,8 @@ interface Test {
   part?: number[];
   /** Clearly worse than the best test so far, so training went back to that generation's bot. */
   revertedTo?: number;
+  /** Already compared with the best test (for going back). */
+  checked?: boolean;
   /** Every game's ratio (current / starting bot), for the spread. */
   each?: number[];
 }
@@ -88,6 +90,8 @@ const currentTest = (): Test | null => {
 };
 const isGood = (t: Test): boolean => t.gen > 0 && t.z >= 2.5 && t.ratio >= 1.03;
 let testing = false;
+/** The test running alongside training (tests no longer pause it), if any. */
+let pendingTest: Promise<string> | null = null;
 
 const prefs = {
   from: 'hunter',
@@ -279,6 +283,7 @@ function reset(): void {
   runId++;
   H.pool.clearQueue();
   running = pausing = testing = false;
+  pendingTest = null;
   state = null;
   tests = [];
   H.W.train_clear();
@@ -301,15 +306,39 @@ function stopRunning(failed = ''): void {
   syncForm();
 }
 
+/** Start a test that runs alongside training: its games are low priority in
+ *  the pool, so they fill workers the generation leaves idle. A test still
+ *  running is awaited first (tests never overlap each other). */
+async function startTest(id: number): Promise<string> {
+  const prev = pendingTest;
+  if (prev) {
+    const failed = await prev;
+    if (id !== runId || failed) return failed;
+  }
+  const p = runTest();
+  pendingTest = p;
+  void p.finally(() => { if (pendingTest === p) pendingTest = null; });
+  return '';
+}
+
+/** Between generations: a finished test that went badly sends training back. */
+function checkTests(): void {
+  const t = latest();
+  if (!t || t.checked || testing) return;
+  t.checked = true;
+  maybeRevert();
+}
+
 async function runGeneration(id: number): Promise<void> {
   if (!state) return;
   // Baseline: before any training, the unchanged starting bot plays the same
   // fresh games as the test, against itself. It is 1.00x by definition, and its
-  // ± range shows how much of a test result can be luck.
-  if (state.gen === 0 && !tests.length) {
-    const failed = await runTest();
+  // ± range shows how much of a test result can be luck. It plays alongside
+  // generation 1.
+  if (state.gen === 0 && !tests.length && !testing) {
+    const failed = await startTest(id);
     if (id !== runId) return;
-    if (failed || pausing) return stopRunning(failed);
+    if (failed) return stopRunning(failed);
   }
   const g = state.gen;
   const jobs: string[] = [];
@@ -337,11 +366,18 @@ async function runGeneration(id: number): Promise<void> {
   if (selected === state!.history.length - 2 || selected < 0) selected = state!.history.length - 1;
   draw();
   renderGen();
-  // Every few generations (and when pausing): how good is it really, in fresh games?
-  if (!failed && (state!.gen % TEST_EVERY === 0 || pausing) && latest()?.gen !== state!.gen) {
-    failed = await runTest();
+  // Every few generations (and when pausing): how good is it really, in fresh
+  // games? The test plays alongside the next generations; when pausing, wait for it.
+  if (!failed) checkTests();
+  if (!failed && pausing) {
+    if (pendingTest) failed = await pendingTest;
     if (id !== runId) return;
-    if (!failed) maybeRevert();
+    if (!failed) checkTests();
+    if (!failed && latest()?.gen !== state!.gen) failed = await runTest();
+    if (id !== runId) return;
+    if (!failed) checkTests();
+  } else if (!failed && state!.gen % TEST_EVERY === 0 && latest()?.gen !== state!.gen) {
+    failed = await startTest(id);
   }
   if (id !== runId) return;
   if (failed || pausing) return stopRunning(failed);
@@ -775,7 +811,7 @@ async function runTest(): Promise<string> {
   let failed = '';
   try {
     const results = await Promise.all(Array.from({ length: TEST_GAMES }, async (_, k) => {
-      const r = await H.pool.run({ type: 'compare', job: `seed=${seed0 + k}\nticks=${MINUTES * 1500}\nroster=${roster}\nonce=lab-current,lab-start\n`, strategies: strategiesText });
+      const r = await H.pool.run({ type: 'compare', job: `seed=${seed0 + k}\nticks=${MINUTES * 1500}\nroster=${roster}\nonce=lab-current,lab-start\n`, strategies: strategiesText }, true);
       // Per strategy: rel alive, place, size (vs the average player), then raw.
       const get = (l: string) => r.text!.trim().split('\n').find((x) => x.startsWith(`${l}\t`))!.split('\t')[2].split(' ').map(Number);
       const tot = (v: number[]) => (v[0] * w[0] + v[1] * w[1] + v[2] * w[2]) / Math.max(1e-9, w[0] + w[1] + w[2]);
@@ -814,7 +850,7 @@ async function runTest(): Promise<string> {
  *  (more than REVERT_Z combined standard errors), go back to that bot. */
 function maybeRevert(): void {
   const t = latest();
-  if (!state || !t || t.gen === 0 || t.gen !== state.gen) return;
+  if (!state || !t || t.gen === 0 || t.revertedTo != null) return;
   // The baseline counts too (as exactly 1.0, the starting bot): a bad first
   // stretch goes back to the start instead of being kept.
   const best = tests.filter((o) => o.gen < t.gen).reduce<Test | null>((b, o) => (!b || level(o) > level(b) ? o : b), null);

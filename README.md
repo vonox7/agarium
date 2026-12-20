@@ -23,7 +23,7 @@ enable Pages with source "GitHub Actions" in the repo settings).
 | Crate / dir      | What it is |
 |------------------|------------|
 | `crates/sim`     | Deterministic simulation: world, physics, eating, splitting, viruses, spatial grids, `Agent` trait, `Observation`. No deps but `libm`. |
-| `crates/bots`    | Strategies + genomes, shared perception with memory. |
+| `crates/bots`    | Strategies + genomes, shared perception (one pass over the view per think). |
 | `crates/replay`  | `Match` runner, replay recording/playback, analysis/report, training (`train.rs`: scoring, arenas, evolution strategy). |
 | `crates/web`     | wasm module: game, replay viewer, camera, culling, draw list, report JSON, training exports. Raw `extern "C"` exports, no bindgen. |
 | `web/src`        | TypeScript UI: WebGL2 renderer (1 instanced draw call), HUD, report charts, brain view, training lab, worker pool. |
@@ -35,7 +35,10 @@ enable Pages with source "GitHub Actions" in the repo settings).
 * Rendering: wasm writes 16-byte circle instances straight into linear memory, JS uploads that view, one `drawArraysInstanced`.
 * Headless games (training, recordings) run in Web Workers, one wasm instance each, so they use every core
   without shared memory (no special server headers needed). Wasm runs at about 80–85% of native speed per core
-  (measured in Chrome, Safari, Node and Bun); a 2-minute game with 220 bots takes ~0.9 s, and 10 workers give ~8x.
+  (measured in Chrome, Safari, Node and Bun). A 2-minute training game (~200 bots) takes ~0.7 s training hunter and
+  ~1.1 s training radar in Chrome on an M4 Pro; a lab generation (12 games on 13 workers) ~1.2 s / ~1.7 s.
+* Bot thinking is ~90% of a game. Each think reads the view once, far food in lumps, and only the senses the bot uses
+  (`bots::senses::Perception`). The lab's tests run at low priority alongside training instead of pausing it.
 
 ## Replays
 
@@ -47,8 +50,10 @@ and the report. `cargo test` checks that recorded games replay exactly.
 
 ## AI
 
-Agents see exactly a human-sized viewport (`Observation`). On top, `bots::senses::Memory` gives what a human
-remembers: map edges only once seen, other players seen in the last few seconds, virus positions.
+Agents see exactly a human-sized viewport (`Observation`) and remember nothing between thinks: a map edge
+counts only while it is on screen. `bots::senses::Perception` reads the view once per think (bodies copied
+into a list; far-away food read in lumps of a grid bucket or block, at its centroid) and computes only the senses
+the bot uses.
 
 Two separate ideas:
 
@@ -60,7 +65,7 @@ Two separate ideas:
 
 | algorithm | built-in strategies | idea |
 |---|---|---|
-| `field` | `hunter` (chases prey, splits onto it), `farmer` (eats food, avoids fights), `coward` (flees, hides under viruses) | weighted steering field: food, prey, threat, memory, virus, wall, hide, split-kill |
+| `field` | `hunter` (chases prey, splits onto it), `farmer` (eats food, avoids fights), `coward` (flees, hides under viruses) | weighted steering field: food, prey, threat, virus, wall, hide, split-kill |
 | `neural` | default weights | tiny MLP 13 → 6 → 3 (move x/y, split) on the summed steering vectors (food, danger, all edible cells, viruses, walls) + size, prey strength and merge readiness; no hand-made split check (105 weights) |
 | `radar` | default weights | Egocentric radar (8 directions × {food, threat, prey, obstacle} + size, cells, merge ready); one shared net (15 → 6 → 1) scores each direction from what is ahead, beside and behind it, and the bot steers along the softmax blend; linear split unit, no hand-made split check (108 weights) |
 | `random` | default | baseline |
