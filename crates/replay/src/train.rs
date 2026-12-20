@@ -229,7 +229,7 @@ impl Job {
 
     fn start(&self) -> Result<(Match, usize), String> {
         let (roster, first) = self.roster()?;
-        let mut m = Match::with_bots(Config::default(), self.seed, &roster, None, 3);
+        let mut m = Match::with_bots(Config::default(), self.seed, &roster, None, crate::THINK_INTERVAL);
         // Bots under test have one life: no respawn after being eaten.
         for i in first..roster.len() {
             m.set_once(i);
@@ -901,7 +901,7 @@ impl Probe {
         let mut roster = bots::parse_roster(&self.opponents)?;
         let first = roster.len();
         roster.extend(std::iter::repeat_n(spec.clone(), Self::COPIES));
-        let mut m = Match::with_bots(Config::default(), self.seed, &roster, None, 3);
+        let mut m = Match::with_bots(Config::default(), self.seed, &roster, None, crate::THINK_INTERVAL);
         let sink: bots::units::Sink = std::rc::Rc::new(std::cell::RefCell::new(bots::units::UnitStats::new(units)));
         for i in first..roster.len() {
             m.agents[i] = bots::make_probe(&spec, sink.clone());
@@ -961,7 +961,7 @@ impl Compare {
 
     fn start(&self) -> Result<Match, String> {
         let roster = bots::parse_roster(&self.roster)?;
-        let mut m = Match::with_bots(Config::default(), self.seed, &roster, None, 3);
+        let mut m = Match::with_bots(Config::default(), self.seed, &roster, None, crate::THINK_INTERVAL);
         for (i, s) in roster.iter().enumerate() {
             if self.once.contains(&s.label) {
                 m.set_once(i);

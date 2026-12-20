@@ -36,6 +36,12 @@ struct Cursor {
     wait: u32,
 }
 
+/// Ticks between two decisions of a bot (25 ticks = 1 s): 160 ms, about a
+/// human's reaction time. Bots are staggered over the ticks, so each tick
+/// a quarter of them think. Training, lab tests and the live game's default
+/// all use it, so bots are trained under the conditions they play in.
+pub const THINK_INTERVAL: u32 = 4;
+
 /// A live game: world + agents + recorder. The human (if any) has no agent;
 /// its action is set from outside each tick via [`Match::set_action`].
 pub struct Match {

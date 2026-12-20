@@ -35,10 +35,12 @@ enable Pages with source "GitHub Actions" in the repo settings).
 * Rendering: wasm writes 16-byte circle instances straight into linear memory, JS uploads that view, one `drawArraysInstanced`.
 * Headless games (training, recordings) run in Web Workers, one wasm instance each, so they use every core
   without shared memory (no special server headers needed). Wasm runs at about 80–85% of native speed per core
-  (measured in Chrome, Safari, Node and Bun). A 2-minute training game (~200 bots) takes ~0.7 s training hunter and
-  ~1.1 s training radar in Chrome on an M4 Pro; a lab generation (12 games on 13 workers) ~1.2 s / ~1.7 s.
-* Bot thinking is ~90% of a game. Each think reads the view once, far food in lumps, and only the senses the bot uses
-  (`bots::senses::Perception`). The lab's tests run at low priority alongside training instead of pausing it.
+  (measured in Chrome, Safari, Node and Bun). A 2-minute training game (~200 bots) takes ~0.45 s training hunter and
+  ~0.67 s training radar in Chrome on an M4 Pro; a lab generation (12 games on 13 workers) ~0.7 s / ~1.0 s.
+* Bot thinking is most of a game. Bots think every 4 ticks (160 ms, `replay::THINK_INTERVAL`, staggered so a quarter
+  think each tick). Each think reads the view once, food only in its middle half and every 2nd think (staggered
+  too), far food in lumps, and only the senses the bot uses (`bots::senses::Perception`). The lab's tests run at
+  low priority alongside training instead of pausing it.
 
 ## Replays
 
@@ -52,8 +54,8 @@ and the report. `cargo test` checks that recorded games replay exactly.
 
 Agents see exactly a human-sized viewport (`Observation`) and remember nothing between thinks: a map edge
 counts only while it is on screen. `bots::senses::Perception` reads the view once per think (bodies copied
-into a list; far-away food read in lumps of a grid bucket or block, at its centroid) and computes only the senses
-the bot uses.
+into a list; food read in the middle half of the view, far-away food in lumps of a grid bucket or block at its
+centroid, refreshed every 2nd think) and computes only the senses the bot uses.
 
 Two separate ideas:
 

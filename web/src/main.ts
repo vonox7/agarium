@@ -14,6 +14,8 @@ const $ = <T extends HTMLElement = HTMLElement>(s: string): T => {
   if (!el) throw new Error(`missing element ${s}`);
   return el;
 };
+/** Bot think interval in ticks: the default of live games, the same as training (replay::THINK_INTERVAL). */
+const BOT_THINK = 4;
 const dec = new TextDecoder();
 let W: AgariumExports;
 const str = (len: number): string => dec.decode(new Uint8Array(W.memory.buffer, W.out_ptr(), len));
@@ -169,7 +171,7 @@ function writeIn(text: string): void {
 /** A bots-only game running behind the start screen. */
 function startDemo(): void {
   writeIn('120');
-  if (W.start_play((Math.random() * 1e9) >>> 0, 3, 0) < 0) return;
+  if (W.start_play((Math.random() * 1e9) >>> 0, BOT_THINK, 0) < 0) return;
   setMode('demo');
   setCam('leader');
 }
@@ -189,7 +191,7 @@ function renderMineChips(): void {
 function startGame(watch = false): void {
   const roster = $<HTMLInputElement>('#roster').value.trim() || '200';
   writeIn(roster);
-  const r = W.start_play(+$<HTMLInputElement>('#seed').value >>> 0, Math.max(1, +$<HTMLInputElement>('#think').value || 3), watch ? 0 : 1);
+  const r = W.start_play(+$<HTMLInputElement>('#seed').value >>> 0, Math.max(1, +$<HTMLInputElement>('#think').value || BOT_THINK), watch ? 0 : 1);
   if (r < 0) return showMenu(str(-r));
   localStorage.setItem('roster', roster);
   $<HTMLInputElement>('#seed').value = String(Math.floor(Math.random() * 1e6));
