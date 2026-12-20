@@ -1,7 +1,8 @@
 // Training lab: runs the evolution strategy (Rust `Trainer` in the page's
 // wasm) with the games spread over a pool of workers, and draws what happens.
 // Training is open-ended: start, pause, continue, as long as you like.
-import { compareWith, initCompare, renderCompare } from './compare';
+import { compareRoute, compareWith, initCompare, renderCompare } from './compare';
+import { setRoute } from './nav';
 import { addStrategy, decodeShare, freeName, nameProblem, onStrategiesChange, parse, removeStrategy, shareUrl, strategies, strategyCss } from './library';
 import { Pool } from './pool';
 import { drawNetGraph, netInfoHtml, netNodeAt, type NetKind, type NetLayout } from './netgraph';
@@ -243,6 +244,7 @@ export function openLab(tab?: string): void {
 let currentTab = 'train';
 function showTab(tab: string): void {
   currentTab = tab;
+  setRoute(tab === 'compare' ? compareRoute() : tab);
   for (const b of document.querySelectorAll<HTMLElement>('#labTabs [data-tab]')) b.classList.toggle('on', b.dataset.tab === tab);
   for (const p of document.querySelectorAll<HTMLElement>('#lab [data-pane]')) p.classList.toggle('hidden', p.dataset.pane !== tab);
   hideTip();

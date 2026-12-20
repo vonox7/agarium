@@ -2,6 +2,7 @@
 // training (time alive, leaderboard place, size; relative to all players).
 import { strategies } from './library';
 import type { Pool } from './pool';
+import { setRoute } from './nav';
 import { hideTip } from './tips';
 
 export interface CompareHooks {
@@ -61,6 +62,7 @@ export function initCompare(h: CompareHooks): void {
     const s = b.dataset.s!;
     if (picked.has(s)) picked.delete(s); else picked.add(s);
     localStorage.setItem('compare', JSON.stringify([...picked]));
+    setRoute(compareRoute(), true);
     renderCompare();
   };
   $('#cmpGames').onclick = (e) => {
@@ -101,6 +103,12 @@ export function comparePick(names: string[]): void {
   for (const n of names) picked.add(n);
   localStorage.setItem('compare', JSON.stringify([...picked]));
   renderCompare();
+}
+
+/** URL route of the Compare tab with the current picks (see nav.ts). */
+export function compareRoute(): string {
+  const known = new Set(all().map((s) => s[0]));
+  return `compare=${[...picked].filter((n) => known.has(n)).join(',')}`;
 }
 
 function all(): [string, string][] {

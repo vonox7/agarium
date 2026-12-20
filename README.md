@@ -196,8 +196,8 @@ The lab has three tabs:
   more than ⅓ of its standard error (at least 10 games, at most 200). Each strategy also shows its virus pops
   (first life) and its score against the leader, game by game (paired, with z). Two charts: every game as a dot
   on two chosen axes (score, alive, place, size, virus pops; averages with ±2 standard errors; click a dot to
-  watch that game), and each average score as the games come in. `#compare=radar,radar-base` opens the tab with
-  exactly those picked. Any game can be replayed.
+  watch that game), and each average score as the games come in. Its link (`#compare=radar,radar-base`) opens
+  the tab with exactly those picked. Any game can be replayed.
 * **My strategies**: saved and imported bots (stored in the browser as genome texts). Play against one,
   compare it, train it further, download it, or copy a share link (`#s=name~kind~genes`, the genes as
   base64 float32) that adds it for whoever opens it. Your strategies also appear in the custom game roster.
@@ -227,3 +227,8 @@ live at its end: every bot gets 10 lives and the last one left wins.
 The report (`R`) has KPIs, a strategy table, mass share over time, top players, who-ate-whom, the peak-mass
 distribution, a sortable player table with sparklines, and the biggest players eaten (click to jump there).
 Press `H` for the legend and `D` for performance numbers.
+
+Every view has its own link, and the browser's back/forward buttons move between views (`web/src/nav.ts`):
+`#play`, `#watch` (a new live game, or back to the running one), `#train`, `#mine`, `#compare=a,b` (those
+strategies picked), `#report` and `#replay` (of the running game or replay; the menu if there is none), no hash =
+the menu.

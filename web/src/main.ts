@@ -1,5 +1,6 @@
 import { Renderer } from './gl';
 import { comparePick } from './compare';
+import { onRouteChange, route, setRoute, withoutHistory } from './nav';
 import { initLab, openLab, openShared, trainingRunning } from './lab';
 import { initLibrary, onStrategiesChange, strategies } from './library';
 import { Pool } from './pool';
@@ -66,24 +67,47 @@ async function boot(): Promise<void> {
   renderMineChips();
   initLab({ W, pool, openReplay, play: (roster) => { $<HTMLInputElement>('#roster').value = roster; startGame(); }, status: (t) => { $('#labCard').textContent = t || 'Evolve a strategy with a genetic search, right here in the browser.'; if (W) applyPause(); } });
   startDemo();
-  showMenu();
-  // A shared strategy link (on load, or pasted into an open tab): offer to add it.
-  const shared = () => {
-    // `#compare=radar,radar-base`: open the Compare tab with exactly those picked.
-    if (location.hash.startsWith('#compare=')) {
-      comparePick(decodeURIComponent(location.hash.slice(9)).split(',').map((s) => s.trim()).filter(Boolean));
-      $('#menu').classList.add('hidden');
-      openLab('compare');
-      applyPause();
-      return;
-    }
-    if (!location.hash.startsWith('#s=')) return;
-    if (openShared(location.hash)) { $('#menu').classList.add('hidden'); applyPause(); }
-    history.replaceState(null, '', location.pathname + location.search);
-  };
-  shared();
-  addEventListener('hashchange', shared);
+  const first = route();
+  withoutHistory(() => { showMenu(); goTo(first); });
+  onRouteChange(goTo);
   requestAnimationFrame(loop);
+}
+
+/** Open the view a URL route names (see nav.ts). Views that cannot be opened
+ *  from a link (a replay, or a report with no game) fall back to the menu. */
+function goTo(r: string): void {
+  if (r === 'play' || r === 'watch') {
+    const watch = r === 'watch';
+    if (mode === 'play' && botsOnly() === watch) closeModals(); else startGame(watch);
+  } else if (r === 'replay') {
+    if (mode === 'replay') closeModals(); else showMenu();
+  } else if (r === 'report') {
+    $('#lab').classList.add('hidden');
+    if (mode === 'play' || mode === 'replay') openReport(); else showMenu();
+  } else if (r === 'train' || r === 'mine' || r === 'compare' || r.startsWith('compare=')) {
+    if (r.startsWith('compare=')) comparePick(r.slice(8).split(',').map((s) => s.trim()).filter(Boolean));
+    $('#menu').classList.add('hidden');
+    $('#report').classList.add('hidden');
+    openLab(r.startsWith('compare') ? 'compare' : r);
+    applyPause();
+  } else if (r.startsWith('s=')) {
+    // A shared strategy: offer to add it (My strategies).
+    if (openShared(`#${r}`)) { $('#menu').classList.add('hidden'); applyPause(); } else showMenu();
+  } else {
+    // The menu: alone at the start, or over the running game.
+    closeModals();
+    if (mode === 'play' || mode === 'replay') showMenu();
+  }
+  // The route may have been normalized (e.g. a replay link with no replay): keep the URL in step.
+  syncRoute();
+}
+
+/** The route of what is on screen now. */
+function syncRoute(): void {
+  if (!$('#lab').classList.contains('hidden')) return; // the lab sets its own (tab, compare picks)
+  if (!$('#menu').classList.contains('hidden')) return setRoute('');
+  if (!$('#report').classList.contains('hidden')) return setRoute('report');
+  setRoute(mode === 'replay' ? 'replay' : mode === 'play' ? (botsOnly() ? 'watch' : 'play') : '');
 }
 
 // ---- modes -------------------------------------------------------------
@@ -263,12 +287,14 @@ function showMenu(err = ''): void {
   $('#menu').classList.remove('hidden');
   hideTip();
   applyPause();
+  setRoute('');
 }
 
 function closeModals(): void {
   for (const m of document.querySelectorAll('.modal')) m.classList.add('hidden');
   if (mode === 'idle' || mode === 'demo') $('#menu').classList.remove('hidden');
   applyPause();
+  syncRoute();
 }
 
 function anyModalOpen(): boolean {
@@ -298,6 +324,7 @@ function openReport(): void {
   $('#menu').classList.add('hidden');
   $('#report').classList.remove('hidden');
   applyPause();
+  setRoute('report');
   renderReport($('#reportBody'), data, players, {
     follow: (id) => { closeModals(); if (canWatch()) followPlayer(id); },
     seek: mode === 'replay' ? (tick, id) => { W.seek(tick); followPlayer(id); setPaused(true); closeModals(); } : null,
