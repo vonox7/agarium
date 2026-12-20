@@ -524,7 +524,9 @@ impl Trainer {
     /// Game `game` of generation `g` (the current one, or an earlier one).
     pub fn job(&self, g: u32, game: usize) -> Option<Job> {
         let mut cands = self.candidates(g)?;
-        cands.push(self.s.base.genome.clone());
+        // The fixed bot every game also has: the starting bot, or from random
+        // weights the strategy itself (the random start is no yardstick).
+        cands.push(self.reference.as_ref().unwrap_or(&self.s.base).genome.clone());
         Some(Job {
             seed: self.s.seed.wrapping_mul(1_000_003).wrapping_add(g as u64 * 1000 + game as u64),
             ticks: self.s.ticks,
@@ -974,7 +976,14 @@ impl Trainer {
             }
             None => j.push_str("null"),
         }
-        let _ = write!(j, ",\"start\":[{}],\"current\":[{}],\"history\":[", list(&self.s.base.genome), list(&self.unscale(&self.theta)));
+        let _ = write!(j, ",\"start\":[{}],\"current\":[{}],", list(&self.s.base.genome), list(&self.unscale(&self.theta)));
+        match &self.reference {
+            Some(r) => {
+                let _ = write!(j, "\"ref\":[{}],", list(&r.genome));
+            }
+            None => j.push_str("\"ref\":null,"),
+        }
+        j.push_str("\"history\":[");
         for (i, h) in self.history.iter().enumerate() {
             let _ = write!(
                 j,

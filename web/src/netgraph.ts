@@ -16,6 +16,8 @@ export interface NetView {
   g: number[];
   /** Genome to compare with in 'change' mode. */
   start?: number[];
+  /** What `start` is, for the 'change' wording (default: the start). */
+  startName?: string;
   mode: NetMode;
   /** Hidden units in use (1 = on); others are drawn as unused. Default: units with weights in and out. */
   active?: number[];
@@ -381,6 +383,7 @@ function list(title: string, items: { label: string; v: number; c?: RGB }[], sca
 }
 
 const MODE_WORD: Record<NetMode, string> = { weights: 'weights', change: 'change since start', signal: 'signal now (weight × input)' };
+const modeWord = (v: NetView): string => (v.mode === 'change' && v.startName ? `difference to ${v.startName}` : MODE_WORD[v.mode]);
 
 /** HTML for the info box: a legend when nothing is focused, else the focused
  * node's connections; outputs also get what moves them (input → output slope). */
@@ -391,7 +394,7 @@ export function netInfoHtml(L: NetLayout, focus: number | null): string {
     const extra = view.mode === 'signal'
       ? (view.kind === 'radar' ? 'Node fill = activation now, for the direction it picked. Ring around each neuron = its activation in all 8 directions (outlined = the pick).' : 'Node fill = activation now.')
       : 'Ring on neurons and outputs = bias.';
-    return `<h4>Hover a node</h4><div class="dim">Lines: ${what} · thickness = ${MODE_WORD[view.mode]}.<br>${extra}</div>`;
+    return `<h4>Hover a node</h4><div class="dim">Lines: ${what} · thickness = ${modeWord(view)}.<br>${extra}</div>`;
   }
   const n = M.nodes[focus];
   const lab = (id: number) => ({ label: M.nodes[id].label, c: M.nodes[id].col === 0 ? GRP[M.nodes[id].group] : undefined });
@@ -403,8 +406,8 @@ export function netInfoHtml(L: NetLayout, focus: number | null): string {
   const nv = E.nv[focus];
   if (view.mode === 'signal' && nv != null) html += `<div>Now <b style="color:${signed(nv, 1)}">${fmt(nv)}</b>${view.kind === 'radar' && n.col > 0 ? ` <span class="dim">toward ${DIR_ARROWS[E.dir]}</span>` : ''}</div>`;
   if (n.bias != null) html += `<div>Bias <b>${fmt(g[n.bias])}</b>${view.mode === 'change' ? ` <span class="dim">(${fmt(g[n.bias] - st[n.bias])})</span>` : ''}</div>`;
-  if (inc.length) html += list(`In · ${MODE_WORD[view.mode]}`, inc, E.scale, n.col === 2 ? 6 : 8);
-  if (out.length) html += list(`Out · ${MODE_WORD[view.mode]}`, out, E.scale);
+  if (inc.length) html += list(`In · ${modeWord(view)}`, inc, E.scale, n.col === 2 ? 6 : 8);
+  if (out.length) html += list(`Out · ${modeWord(view)}`, out, E.scale);
   if (n.col === 2) {
     // What moves this output: slope through all hidden neurons, per input.
     const o = M.outs.indexOf(focus);
@@ -414,7 +417,7 @@ export function netInfoHtml(L: NetLayout, focus: number | null): string {
     const names = view.kind === 'radar' ? (o === 0 ? M.ins.slice(0, 15) : [M.ins[12], M.ins[13], M.ins[14], M.ins[15], M.ins[16]]) : M.ins;
     const items = s.map((v, i) => ({ ...lab(names[i]), v }));
     const m = Math.max(0.1, ...s.map(Math.abs));
-    const how = view.mode === 'change' ? 'change in push since the start' : view.mode === 'signal' ? 'push of each input right now' : 'push of each input, at rest';
+    const how = view.mode === 'change' ? (view.startName ? `difference in push to ${view.startName}` : 'change in push since the start') : view.mode === 'signal' ? 'push of each input right now' : 'push of each input, at rest';
     html += list(`What moves it · ${how}`, items, m);
   }
   return html;

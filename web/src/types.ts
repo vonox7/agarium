@@ -142,6 +142,8 @@ export interface TrainState {
   /** [name, min, max, default] */
   genes: [string, number, number, number][];
   start: number[];
+  /** Started from random weights: the strategy's own genome (the yardstick), else null. */
+  ref: number[] | null;
   /** The current bot (after the last update). */
   current: number[];
   /** Size of the trial changes now, whether it adapts to the signal, and the thresholds it uses. */

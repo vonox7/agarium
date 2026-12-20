@@ -1,6 +1,8 @@
 // Experiment: does training work from random weights? Trains from a random
 // genome (`random = 1`) and every few generations plays the current bot, the
-// random start bot and the built-in strategy together in fresh games.
+// random start bot and the built-in strategy together in fresh games, and
+// prints how far the settings are from the built-in's (root mean square, in
+// shares of each gene's range).
 //
 // cargo run --release -p agarium-replay --example es_random -- [from] [gens] [every] [eval games]
 use replay::train::{Job, Settings, Trainer};
@@ -58,7 +60,9 @@ fn main() {
             };
             let (r1, s1, mx1) = vs(1);
             let (r2, s2, _) = vs(2);
-            println!("gen {g:3}: scores cur {cur:.3} rnd {rnd:.3} ref {refb:.3} | cur/rnd {r1:.2}±{s1:.2} (max game {mx1:.1}) | cur/ref {r2:.2}±{s2:.2} | {:.0}s", t0.elapsed().as_secs_f64());
+            let cur_g = t.champion_spec().genome;
+            let dist = (cur_g.iter().zip(&reference.genome).zip(&t.genes).map(|((a, b), ge)| ((a - b) / (ge.max - ge.min)).powi(2)).sum::<f32>() / cur_g.len() as f32).sqrt();
+            println!("gen {g:3}: dist {:.1}% | scores cur {cur:.3} rnd {rnd:.3} ref {refb:.3} | cur/rnd {r1:.2}±{s1:.2} (max game {mx1:.1}) | cur/ref {r2:.2}±{s2:.2} | {:.0}s", dist * 100.0, t0.elapsed().as_secs_f64());
         }
         if g == gens {
             break;
