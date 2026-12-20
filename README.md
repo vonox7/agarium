@@ -81,7 +81,7 @@ Two separate ideas:
 |---|---|---|
 | `field` | `hunter` (chases prey, splits onto it), `farmer` (eats food, avoids fights), `coward` (flees, hides under viruses) | weighted steering field: food, prey, threat, virus, wall, hide, split-kill |
 | `tracker` | `tracker` (the hunter's weights + motion) | the field bot plus **motion**: it remembers where the cells it saw were at its last think, so every cell in view has a velocity. Threats count where they are or where they will be in `threat_ahead` seconds, whichever is worse; prey is chased (and split at) where it will be in `prey_ahead` seconds; a threat pushes `1 + approach × closing` times as hard (closing: its speed toward me, -1..1). With all three at 0 it plays exactly like the hunter |
-| `neural` | default weights | arrow-gain net: steers along seven arrows (food, danger, edible cells, viruses, walls, hide under a virus, sidestep across the danger toward open space), each times a gain from a tiny MLP 17 → 6 → 7 gains + split. Its inputs don't depend on direction (arrow lengths, how danger lines up with prey/food/walls, size, merge readiness, threat/prey in split reach and their size, raw danger, cells, split shot), so it behaves the same whichever way it faces. Splits go for the best prey in split reach (164 weights) |
+| `neural` | tuned (`neural-base` for the original) | arrow-gain net: steers along seven arrows (food, danger, edible cells, viruses, walls, hide under a virus, sidestep across the danger toward open space), each times a gain from a tiny MLP 17 → 6 → 7 gains + split. Its inputs don't depend on direction (arrow lengths, how danger lines up with prey/food/walls, size, merge readiness, threat/prey in split reach and their size, raw danger, cells, split shot), so it behaves the same whichever way it faces. Splits go for the best prey in split reach (164 weights) |
 | `pursuit` | 15 genes | Checks 16 directions at two distances, comparing travel times against up to eight nearby threats. It weighs food and virus gains against the share of its mass at risk and can split onto valuable prey. |
 | `radar` | default weights | Egocentric radar (8 directions × {food, threat, prey, obstacle} + size, cells, merge ready); one shared net (15 → 6 → 1) scores each direction from what is ahead, beside and behind it, and the bot steers along the softmax blend; linear split unit (globals, most prey, most threat, split shot), splits go for the best prey in split reach (109 weights). Threats are judged against each of its cells; a cell its biggest cell can eat is prey even if it threatens a small piece |
 | `random` | default | baseline |
@@ -132,8 +132,16 @@ a bare number in a list adds that many default-mix bots (`"radar:20, radar-base:
 
 ### Training
 
-The **Training lab** (start screen → *Train a bot*) runs an evolution strategy. A game can't be differentiated,
-so there is no backpropagation; the gradient is *estimated* from games instead:
+The **Training lab** (start screen → *Train a bot*) uses an evolution strategy. It estimates a direction from
+game results and applies Adam updates. It does not backpropagate through the simulation.
+
+Choose **neural** to fine-tune the shipped network or **neural-base** to train the original hand-wired bot.
+The selected strategy is the reference in both cases. **Start from random weights** discards the wiring and
+keeps the active unit count. Neural weights and biases start uniformly in ±0.25, close to the scale of a trial
+change (standard deviation 0.12). They can still learn across ±4. Perception margins and other algorithms
+use their full ranges. Saved runs keep their existing weights.
+
+See the [controlled neural experiments](TRAINING.md) for scores against each reference and commands to repeat them.
 
 * **A generation**: the current bot, 12 pairs of small opposite changes to it (+e / −e; 24 pairs for the nets)
   and the unchanged starting bot all play the same games, one game per worker. Bots under test are about 25% of
@@ -144,34 +152,29 @@ so there is no backpropagation; the gradient is *estimated* from games instead:
   counts**: bots under test never respawn (dying is final, every part is 0 from then on), and opponents, who do
   respawn so the map stays full, stop scoring when first eaten. (With respawns, time alive was ~98% for everyone
   and told nothing.)
-* **Update**: both halves of a pair played the very same games, so their difference cancels most of the luck.
-  Ties (many candidates live the whole game) share their average rank; ranked by position, +e used to rank
-  below its -e twin on every tie (75% of radar pairs tie on time alive), a made-up direction that also inflated
-  the agreement between game halves.
-  The differences (as ranks) weighted by their directions give the gradient estimate; Adam steps the bot along
-  it. Genes are scaled to 0..1 by their ranges. The ranks are taken per score part within each game: the place
-  part is extremely heavy-tailed (one game's sd is ~2.3× its mean, vs 0.01 for time alive), so by raw value a
-  single lucky game would decide.
+* **Update**: each pair shares an arena, but its bots have different spawns. For each score part, trials are
+  ranked within each game and ties share their average rank. This limits how much a single high score can
+  influence a step. Each pair's rank difference weights its direction in the gradient estimate. Adam updates
+  the center with genes scaled to 0..1 by their ranges.
 * **Radar** is built to be trainable: one small shared net scores each of the 8 directions from 15 features (each
   channel ahead, beside and behind, plus 3 globals; 6 tanh units, 108 weights in all), and the bot steers along the
   softmax-weighted blend. The same weights judge every direction, and the blend makes the direction change smoothly
   with every weight. (The first design summed sectors into x/y through tanh units, which saturated: the direction
   snapped to compass points, weight changes did nothing, and training only made it worse.)
 
-**Signal-scaled steps**: every game gives its own direction; the step follows their average. Its signal share
-(1 - spread of the games' directions / games / squared length of the average, at least 0: positive-part
-James-Stein) scales each step, so a generation that is mostly luck barely moves the bot (`shrink = 0` turns it off).
-Typical shares: neural ~0.5, radar ~0.4, coward ~0.25, hunter often 0. The lab's *signal* shows it.
+**Signal-scaled steps**: the trainer estimates how much of the average direction is repeatable by measuring
+how much individual games disagree. It scales each step by this estimate, which can be zero (`shrink = 0`
+turns scaling off). The lab displays the last five generations' average. The separate `agree` value is the
+cosine between directions from the even and odd games. Values near zero indicate little agreement.
+Trial size is fixed during a new run (neural σ = 0.015, radar 0.08, other bots 0.05).
 
-**Measuring progress**: before the first generation (the *baseline*) and every 5 generations (and on pause),
-the current bot and the run's unchanged starting bot, 20 of each (one life each), play 24 fresh games (seeds never used in
-training) among 120 bots of the default mix, compared game by game. That test is the lab's progress line (every game a dot), with ±2 standard
-errors. The baseline is the starting bot against itself, so its ± range shows what luck alone looks like.
-Clicking a generation shows its test per part: time alive, typical leaderboard place (from the top-heavy
-average) and size as a share of the leader's mass. The in-training score (current bot vs the 3 start bots inside
-the training games) is not shown: most bots in those games are near-copies of the current bot, so the start bot
-is judged in a crowd that drifts with training. That number is noisy and runs low (hunter showed 0.94× there
-while the fresh test showed 1.37×).
+**Measuring progress**: before training, every five generations and on pause, the current bot and reference
+play 24 fresh games together. Each group has 20 bots with one life among 120 default-mix bots. Each score
+part is normalized by the average across all players in that game. The lab divides the two groups' average
+weighted scores. It estimates the standard error using paired scores from the same games. The chart shows
+±2 standard errors and individual game ratios. The table shows ±1 standard error. In ordinary runs the
+baseline compares two groups of identical bots. With random starts it measures the initial gap to the selected
+strategy. Older tests remain visible but cannot trigger proposals or compete with new estimates for rollback.
 
 **Going back**: the evolution strategy never undoes a step, so a run of unlucky steps can make the bot worse.
 The best of many noisy tests is mostly a lucky one, so going back compares smoothed values: each earlier test
@@ -181,13 +184,21 @@ dropped, its hidden units restored) and continues from there. The baseline count
 stretch goes back to the starting bot. (Before this, comparing one test with the single best test sent runs back
 every 30 or so generations for nothing.)
 
-**Signal**: each generation the games are split into even and odd halves, and the cosine between the two
-directions they give is stored (`agree`). Near 0, the step follows game luck. Measured split-half (24 games):
-untuned hunter at sigma 0.05 gives +0.79; the tuned coward at 0.05 gives -0.22 (no signal: it sits at an
-optimum, small changes barely matter) but +0.63 at 0.3; neural gives +0.57 at its start but -0.10 after 60
-generations at 0.015 (+0.85 at 0.05). With `auto_sigma` (the lab's default), the trial size grows 1.3x
-every 5 generations while the average agreement is below 0.15 and shrinks 0.85x above 0.5, within 0.5x..8x the
-setting. It is stored per generation, so older generations replay exactly.
+**Exploring random starts**: one random start is a lottery (in the experiments, ±0.25 starts scored 5%, 56% and
+9% of the shipped neural before training). With *Explore random starts* the lab trains many independently
+initialized bots and keeps the best by successive halving. Every start trains a few generations before the first cut,
+because most of the gain from a random start comes in its first 3-10 generations. The default *Broad* plan trains
+100 starts for 3 generations, keeps 20 through generation 7, then 4 through generation 10, and continues the winner
+(5,640 games). *Quick* (8 → 2) and *Balanced* (32 → 8 → 2) are cheaper, and every round's starts, generations, test
+games and survivors are editable. Each round tests all contenders on the same fresh maps against the selected
+strategy; survivors keep their optimizer state and history. The lab estimates the time to a winner from the plan,
+the worker count and a measured speed (*Measure speed*, or refined while it runs). Progress is saved after each
+batch, so a reload or pause resumes the tournament. The winner then gets independent tests before normal training,
+because its selection score is optimistically biased.
+
+#### Historical experiments
+
+These results predate the current presets and scoring method. They describe earlier starting points.
 
 **Neural redesign** (measured natively, 80 generations, 48 fresh test games, gain over the run's start). The first
 neural read the arrows' x and y parts as separate inputs (13 -> 6 -> move x, move y, split): it learned "steer along
@@ -204,12 +215,13 @@ the old one. Old neural genomes do not map onto it and start over from its hand-
 "split whenever prey is near" and cost 15% (0.85× in fresh games), which is what the first generations kept
 doing. Its output bias now leaves a margin (play is identical: the default never splits either way).
 
-**Proposing a better built-in**: when the latest test is clearly better (≥ +3% and more than 2.5 standard
-errors above 1.0) for a run started from a built-in with the default weights, *Propose as the new built-in*
-opens GitHub with a new file `crates/bots/presets/<name>/<date>-x<score>.genome` ready to commit as a pull
-request. `build.rs` embeds the newest file per folder as that built-in's genome. After 40 generations (lab
-settings, 48 fresh games each): hunter 1.37×, neural 1.14×, radar 1.13×, farmer 1.10×, coward 1.08× the
-built-in it started from, all more than 4 standard errors above 1.0.
+#### Proposing a better built-in
+
+For a run starting from a current built-in with default score weights, the latest eligible test must show
+at least +3% and at least 2.5 standard errors above 1.0. Repeated testing can produce false positives.
+Confirm promising gains independently on fresh games. *Propose as the new built-in* opens GitHub with
+a new file `crates/bots/presets/<name>/<date>-x<score>.genome` ready to commit as a pull request.
+`build.rs` embeds the newest file per folder as that built-in's genome.
 
 The lab has three tabs:
 

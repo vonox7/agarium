@@ -107,7 +107,7 @@ export interface MyStrategy {
   saved: number;
 }
 
-/** [alive, place, size] relative to the opponents' average, then the same raw. */
+/** [life, place, size] relative to the opponents' average, then the same raw. */
 export type Score6 = [number, number, number, number, number, number];
 
 export interface TrainGen {
@@ -121,7 +121,7 @@ export interface TrainGen {
   t: [number, number, number, number, number];
   /** How far the update moved the bot (root mean square, in 0..1 gene units). */
   step: number;
-  /** The current bot's genes this generation. */
+  /** Genes that entered this generation, before its update. */
   champ: number[];
   /** Every candidate's score (center first, then the trial changes). */
   totals: number[];

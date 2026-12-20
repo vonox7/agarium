@@ -68,7 +68,7 @@ const RESERVED = new Set(['hunter', 'farmer', 'coward', 'tracker', 'pursuit', 'n
 
 export function nameProblem(name: string): string | null {
   if (!/^[a-z0-9_-]{1,24}$/.test(name)) return 'Use 1–24 lowercase letters, digits, - or _.';
-  if (RESERVED.has(name)) return `“${name}” is a built-in strategy.`;
+  if (RESERVED.has(name) || builtinList.some(([label]) => label === name)) return `“${name}” is a built-in strategy.`;
   if (list.some((s) => s.name === name)) return `You already have “${name}”.`;
   return null;
 }

@@ -3,10 +3,13 @@
 // Trains with lab-like settings (plus overrides), and every `every`
 // generations tests the current bot against the start bot like the lab does:
 // fresh 2-minute games, 20 copies of each among 120 normal bots, one life,
-// whole-game score. Prints the ratio (trained / start) ± standard error.
+// whole-game score. Prints the ratio of mean scores ± one paired standard
+// error. With random=1 the original strategy remains the reference. Set
+// gens=0 for a control. Set RAW=1 to print seed,current,reference per game.
+// Fixed horizon, no automatic rollbacks or manual unit changes.
 //
-// cargo run --release -p agarium-replay --example es_tune -- <from> <gens> <every> <seeds> [key=value;key=value...]
-use replay::train::{Job, Settings, Trainer};
+// cargo run --release -p agarium-replay --example es_tune -- <from> <gens> <every> <seeds> [key=value;key=value...] [test_games] [first_seed]
+use replay::train::{Compare, Settings, Trainer};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
@@ -31,49 +34,84 @@ fn run_parallel<T: Send, J: Sync>(jobs: &[J], f: impl Fn(&J) -> T + Sync) -> Vec
     out.into_iter().map(|m| m.into_inner().unwrap().unwrap()).collect()
 }
 
-/// Trained vs start: ratio of total scores per game, mean ± standard error.
-pub fn test(kind: &str, trained: &[f32], start: &[f32], games: u64, seed: u64) -> (f64, f64) {
-    let jobs: Vec<Job> = (0..games)
-        .map(|k| Job { seed: 900_000_000 + seed * 10_000 + k, ticks: 3000, copies: 20, opponents: "120".into(), kind: kind.into(), generation: 0, last_secs: 0.0, cands: vec![trained.to_vec(), start.to_vec()] })
+/// Use the lab's actual comparison roster, normalization and one-life rules.
+/// Print the old mean of game ratios next to the ratio of mean scores.
+fn test(t: &Trainer, games: u64) {
+    let mut current = if t.generation == 0 { t.s.base.clone() } else { t.champion_spec() };
+    let mut start = t.reference.as_ref().unwrap_or(&t.s.base).clone();
+    current.label = "lab-current".into();
+    start.label = "lab-start".into();
+    let seeds: Vec<_> = (0..games)
+        .map(|k| 900_000_000 + t.s.seed * 1_000_000 + t.generation as u64 * 1000 + k)
         .collect();
-    let r: Vec<f64> = run_parallel(&jobs, |j| {
-        let s = j.run().unwrap();
-        s[0].total([1.0; 3]) / s[1].total([1.0; 3]).max(1e-9)
+    let scores = run_parallel(&seeds, |&seed| {
+        bots::set_custom(vec![current.clone(), start.clone()]);
+        let job = Compare {
+            seed,
+            ticks: 3000,
+            roster: "lab-current:20, lab-start:20, 120".into(),
+            once: vec![current.label.clone(), start.label.clone()],
+        };
+        let r = job.run().unwrap();
+        (r[0].2.total(t.s.weights), r[1].2.total(t.s.weights))
     });
-    let n = r.len() as f64;
-    let m = r.iter().sum::<f64>() / n;
-    (m, (r.iter().map(|x| (x - m).powi(2)).sum::<f64>() / (n - 1.0)).sqrt() / n.sqrt())
+    let n = scores.len() as f64;
+    let mean = |f: &dyn Fn(f64, f64) -> f64| scores.iter().map(|&(x, y)| f(x, y)).sum::<f64>() / n;
+    let reference = mean(&|_, y| y);
+    assert!(reference > 0., "no reference score");
+    let ratio = mean(&|x, _| x) / reference;
+    let se = (mean(&|x, y| (x - ratio * y).powi(2)) / (n - 1.)).sqrt() / reference;
+    let old = mean(&|x, y| x / y);
+    let reversed = mean(&|x, y| y / x);
+    let wins = scores.iter().filter(|(x, y)| x > y).count();
+    println!(
+        "seed {} g{}: {ratio:.4} ± {se:.4}, old {old:.4} (reversed {reversed:.4}), {wins}/{games} wins",
+        t.s.seed, t.generation
+    );
+    if std::env::var_os("RAW").is_some() {
+        for (s, (x, y)) in seeds.iter().zip(scores) {
+            println!("{s},{x},{y}");
+        }
+    }
 }
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
-    let from = a.get(1).cloned().unwrap_or("radar".into());
-    let gens: u32 = a.get(2).and_then(|s| s.parse().ok()).unwrap_or(60);
-    let every: u32 = a.get(3).and_then(|s| s.parse().ok()).unwrap_or(20);
-    let seeds: u64 = a.get(4).and_then(|s| s.parse().ok()).unwrap_or(2);
+    let from = a.get(1).map_or("neural", String::as_str);
+    let gens: u32 = a.get(2).map_or(40, |s| s.parse().unwrap());
+    let every: u32 = a.get(3).map_or(40, |s| s.parse().unwrap());
+    let seeds: u64 = a.get(4).map_or(3, |s| s.parse().unwrap());
     let extra = a.get(5).cloned().unwrap_or_default().replace(';', "\n");
-    let test_games = 48;
-    let t0 = std::time::Instant::now();
-    for seed in 0..seeds {
-        let net = from.starts_with("neural") || from.starts_with("radar");
-        let text = format!("from = {from}\npairs = {}\ngames = 12\nminutes = 2\nseed = {}\n{extra}", if net { 24 } else { 12 }, 700 + seed);
+    let games: u64 = a.get(6).map_or(96, |s| s.parse().unwrap());
+    let offset: u64 = a.get(7).map_or(700, |s| s.parse().unwrap());
+    assert!(every > 0 && games > 1);
+    for seed in offset..offset + seeds {
+        let net = matches!(bots::parse_spec(from).unwrap().kind.as_str(), "neural" | "radar");
+        let text = format!(
+            "from = {from}\npairs = {}\ngames = 12\nminutes = 2\nseed = {seed}\n{extra}",
+            if net { 24 } else { 12 }
+        );
         let mut t = Trainer::new(Settings::parse(&text).unwrap()).unwrap();
-        let start = t.s.base.genome.clone();
-        let mut line = format!("seed {seed}:");
+        if gens == 0 || t.s.random {
+            test(&t, games);
+        }
         for g in 0..gens {
             let jobs: Vec<_> = (0..t.s.games).map(|k| t.job(g, k).unwrap()).collect();
             for (k, r) in run_parallel(&jobs, |j| j.run().unwrap()).into_iter().enumerate() {
                 t.submit(k, r).unwrap();
             }
-            if (g + 1) % every == 0 {
-                let h = &t.history[t.history.len() - every as usize..];
-                let agree = h.iter().map(|x| x.agree).filter(|x| x.is_finite()).sum::<f64>() / every as f64;
-                let (m, se) = test(&t.s.base.kind, &t.champion_spec().genome, &start, test_games, seed * 100 + g as u64);
-                let inside = h.iter().map(|x| x.center_total / x.start_total.max(1e-9)).sum::<f64>() / every as f64;
-                line += &format!(" | g{}: {m:.3}±{se:.3} (in training {inside:.2}, agree {agree:+.2}, sigma {:.3})", g + 1, t.history.last().unwrap().sigma);
-                eprintln!("{line} · {:.0}s", t0.elapsed().as_secs_f64());
+            if (g + 1) % every == 0 || g + 1 == gens {
+                let h = &t.history[(g / every * every) as usize..];
+                let mean = |f: fn(&replay::train::GenStats) -> f64| h.iter().map(f).sum::<f64>() / h.len() as f64;
+                print!(
+                    "agree {:+.3}, signal {:.3}, zero steps {}/{}, ",
+                    mean(|x| x.agree),
+                    mean(|x| x.signal),
+                    h.iter().filter(|x| x.step == 0.).count(),
+                    h.len()
+                );
+                test(&t, games);
             }
         }
-        println!("{from} [{}] {line}", extra.replace('\n', "; "));
     }
 }

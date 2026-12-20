@@ -39,6 +39,7 @@ jobs:
       # the wasm build (both would lock target/release for host artifacts).
       - parallel:
           - run: bunx tsc -p web
+          - run: bun test web/tests
           - run: cargo test --release --target-dir target/test
           - run: ./build.sh
       - uses: actions/upload-pages-artifact@v5

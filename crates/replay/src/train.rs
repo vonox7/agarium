@@ -8,24 +8,24 @@
 //! center - e), and the unchanged starting genome ("start") as a yardstick.
 //!
 //! Score, per candidate, from samples taken every second:
-//! * **alive**: share of the game until it is first eaten. Only the first
+//! * **life**: mean ln(1 + mass / 10), zero after death. Only the first
 //!   life counts for every part: bots under test never respawn, and the
 //!   opponents (who do, so the map stays full) stop scoring when first eaten.
 //! * **place**: leaderboard place, top-heavy: 1st counts 1, 2nd 1/2, 3rd 1/3...
 //! * **size**: its mass as a share of the leader's mass.
 //!
 //! Place and size can count only the end of each game (`last_secs`, e.g. 10:
-//! the last 10 seconds); time alive always counts the whole game.
+//! the last 10 seconds). Life always counts the whole game.
 //!
 //! Each part is divided by the opponents' average for that part, so 1.0 =
 //! "as good as an average fixed opponent", and the weighted mean of the three
-//! is the fitness. Because opponents never change, scores are comparable
-//! across generations.
+//! is the fitness. Use fresh comparison games to measure progress because
+//! the population of trial bots changes with the center.
 //!
 //! Update (OpenAI-style evolution strategy): a game cannot be differentiated,
 //! so there is no backpropagation; instead the gradient is *estimated*. Each
-//! pair (+e, -e) plays the same games, so most game luck cancels in their
-//! difference; the differences (as ranks, robust to outliers), weighted by
+//! pair (+e, -e) shares an arena but gets different spawns. Their score
+//! differences (as ranks, robust to outliers), weighted by
 //! their directions e, add up to an estimate of "which way is better". Adam
 //! steps the center that way. Genes are scaled to 0..1 by their ranges.
 //! Training is open-ended: it runs until paused.
@@ -165,6 +165,8 @@ pub struct Settings {
     /// Start from random weights instead of the strategy's genome (shows that
     /// training finds good weights on its own; the strategy is the reference).
     pub random: bool,
+    /// Initial half-range for random neural weights and biases only.
+    pub neural_init: f32,
     /// The text this was parsed from (saved with the run).
     pub text: String,
 }
@@ -180,7 +182,7 @@ impl Settings {
             kv.get(k).map_or(Ok(d), |v| v.parse().map_err(|_| format!("bad value for {k}: '{v}'")))
         }
         let base = bots::parse_spec(kv.get("from").map_or("neural", |s| s.as_str()))?;
-                let minutes: f64 = get(&kv, "minutes", 2.0)?;
+        let minutes: f64 = get(&kv, "minutes", 2.0)?;
         let w = |k: &str| get(&kv, k, 1.0f64);
         // Center + `pairs` pairs of opposite trial changes.
         let pop = 1 + 2 * get(&kv, "pairs", 12usize)?.clamp(2, 100);
@@ -189,7 +191,17 @@ impl Settings {
         // learns to beat near-copies of itself, and that crowd is noise.
         let copies = get(&kv, "copies", (TEST_BOTS / (pop + 1)).max(1))?.clamp(1, 20);
         let opponents = kv.get("opponents").cloned().unwrap_or_else(|| (3 * copies * (pop + 1)).max(100).to_string());
+        // "w_alive" was the original name of the first part.
+        let weights = [if kv.contains_key("w_life") { w("w_life")? } else { w("w_alive")? }, w("w_place")?, w("w_size")?];
+        if weights.iter().any(|w| !w.is_finite() || *w < 0.0) || weights == [0.0; 3] {
+            return Err("score weights must be nonnegative and at least one must be positive".into());
+        }
+        let neural_init = get(&kv, "neural_init", 0.25f32)?;
+        if !(neural_init > 0.0 && neural_init <= 4.0) {
+            return Err("neural_init must be in (0, 4]".into());
+        }
         Ok(Settings {
+            neural_init,
             pop,
             gens: get(&kv, "gens", 0)?,
             games: get(&kv, "games", 8usize)?.clamp(1, 64),
@@ -205,8 +217,7 @@ impl Settings {
             game_ranks: get(&kv, "game_ranks", 1u8)? != 0,
             shrink: get(&kv, "shrink", 1u8)? != 0,
             last_secs: get(&kv, "last_secs", 0.0f64)?.max(0.0),
-            // "w_alive": the first part's old name (it was time alive).
-            weights: [if kv.contains_key("w_life") { w("w_life")? } else { w("w_alive")? }, w("w_place")?, w("w_size")?],
+            weights,
             random: get(&kv, "random", 0u8)? != 0,
             text: text.to_string(),
             base,
@@ -445,17 +456,22 @@ impl Trainer {
         Ok(t)
     }
 
-    /// Replaces the starting genome by random values, uniform over each
-    /// gene's range, and keeps the original as the reference. Hidden units of
-    /// a net that are switched off stay off (their weights stay 0), so the
-    /// net keeps its shape.
+    /// Keep the original as the reference and leave inactive units off.
+    /// Full-range neural weights (±4) can saturate tanh and put steering
+    /// gains far from zero compared with the typical trial change (0.12).
+    /// Start small, but keep the full range available for learning. The
+    /// two perception margins and other algorithms use their usual ranges.
     fn randomize(&mut self) {
         self.reference = Some(self.s.base.clone());
         let mut rng = Rng::new(self.s.seed ^ 0x5241_4E44_4F4D);
         let units = bots::units::of_genes(&self.s.base.kind);
         for (i, ge) in self.genes.iter().enumerate() {
             if units.get(i).copied().flatten().is_none_or(|j| self.active.get(j).copied().unwrap_or(true)) {
-                self.s.base.genome[i] = ge.min + rng.f32() * (ge.max - ge.min);
+                self.s.base.genome[i] = if self.s.base.kind == "neural" && i < bots::neural::N_WEIGHTS {
+                    rng.range(-self.s.neural_init, self.s.neural_init)
+                } else {
+                    rng.range(ge.min, ge.max)
+                };
             }
         }
     }
@@ -1245,6 +1261,12 @@ pub fn compare_to_text(r: &[(String, u32, Score, f64)]) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn rejects_an_empty_objective() {
+        assert!(Settings::parse("w_life=0\nw_place=0\nw_size=0").is_err());
+        assert!(Settings::parse("w_life=0\nw_place=1\nw_size=0").is_ok());
+    }
+
     /// Candidates that score the same give no direction (ties share a rank).
     #[test]
     fn tied_scores_give_no_direction() {
@@ -1252,6 +1274,32 @@ mod tests {
         let same = Score { rel: [1.0, 0.5, 0.5], raw: [1.0, 0.1, 0.1] };
         let game = vec![same; t.s.pop + 1];
         assert!(t.direction(&[&game, &game]).iter().all(|&g| g == 0.0));
+    }
+
+    #[test]
+    fn small_random_neural_start_preserves_shape_and_resume() {
+        let settings = "from=neural\nrandom=1\nseed=700";
+        let t = Trainer::new(Settings::parse(settings).unwrap()).unwrap();
+        let wide = Trainer::new(Settings::parse(&format!("{settings}\nneural_init=4")).unwrap()).unwrap();
+        let units = bots::units::of_genes("neural");
+        let g = &t.s.base.genome;
+        for (i, &v) in g.iter().enumerate() {
+            if i >= bots::neural::N_WEIGHTS {
+                assert_eq!(v, wide.s.base.genome[i]);
+            } else if units[i].is_some_and(|j| !t.active[j]) {
+                assert_eq!(v, 0.0);
+            } else {
+                assert!(v.abs() <= 0.25);
+                assert_eq!(v * 16.0, wide.s.base.genome[i]);
+            }
+        }
+        assert_ne!(g, &wide.s.base.genome);
+        assert_eq!(t.reference, wide.reference);
+        // Even old runs with no explicit initialization setting keep their
+        // saved genome and exact next batch of perturbations.
+        let legacy = wide.save().replace("\u{1f}neural_init=4", "");
+        let resumed = Trainer::load(&legacy).unwrap();
+        assert_eq!(resumed.job(0, 0).unwrap().to_text(), wide.job(0, 0).unwrap().to_text());
     }
 
     /// `random = 1`: a random start inside the gene ranges, the strategy kept

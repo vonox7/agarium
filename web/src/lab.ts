@@ -4,6 +4,9 @@
 import { compareRoute, compareWith, initCompare, renderCompare } from './compare';
 import { setRoute } from './nav';
 import { addStrategy, builtins, decodeShare, freeName, nameProblem, onStrategiesChange, parse, removeStrategy, shareUrl, strategies, strategyCss } from './library';
+import { botAfter, pairedScore } from './labStats';
+import { invalidPlan, newSearch, nextStep, plans, rank, type Pace, type Round, type Search, type Winner } from './exploration';
+import { drawPlan, initPlan, showWinner } from './exploreView';
 import { Pool } from './pool';
 import { drawNetGraph, netInfoHtml, netNodeAt, type NetKind, type NetLayout } from './netgraph';
 import { hideTip, showTip } from './tips';
@@ -50,6 +53,13 @@ const pct = (r: number): string => `${r >= 1 ? '+' : '−'}${Math.abs((r - 1) * 
 
 let H: LabHooks;
 let state: TrainState | null = null;
+let search: Search | null = null;
+let winner: Winner | null = null;
+let measuring = false;
+let saveWarning = '';
+const plan: Round[] = JSON.parse(localStorage.getItem('lab-plan') ?? 'null') ?? structuredClone(plans.Broad);
+const pace: Partial<Pace> = {};
+const batchSize = () => Math.max(4, Math.min(12, prefs.workers));
 let running = false;
 let pausing = false;
 /** Bumped by Reset: results of an older run are dropped. */
@@ -68,7 +78,9 @@ let netMode: 'change' | 'weights' = 'change';
 /** One test of the current bot against the starting bot in fresh games (gen 0 = the baseline, before any training). */
 interface Test {
   gen: number; ratio: number; se: number; z: number; games: number; base: string; text: string;
-  /** Raw score parts (alive, place, size), averaged over the games: current bot, starting bot. */
+  /** Older saves averaged game ratios. Keep those points for display only. */
+  paired?: boolean;
+  /** Raw score parts (life, place, size), averaged over the games: current bot, starting bot. */
   cur?: number[]; start?: number[];
   /** Per part: current / starting bot (relative to the average player, averaged over the games). */
   part?: number[];
@@ -101,7 +113,7 @@ const currentTest = (): Test | null => {
   const t = latest();
   return t?.revertedTo != null ? (tests.find((o) => o.gen === t.revertedTo) ?? t) : t;
 };
-const isGood = (t: Test): boolean => t.gen > 0 && t.z >= 2.5 && t.ratio >= 1.03;
+const isGood = (t: Test): boolean => !!t.paired && t.gen > 0 && t.z >= 2.5 && t.ratio >= 1.03;
 
 let testing = false;
 /** The test running alongside training (tests no longer pause it), if any. */
@@ -119,9 +131,10 @@ const prefs = {
   w: [1, 1, 1] as [number, number, number],
   workers: small() ? 2 : Math.max(1, Pool.cores() - 1),
   random: false,
+  explore: false,
   ...JSON.parse(localStorage.getItem('lab') ?? '{}'),
 };
-const savePrefs = () => localStorage.setItem('lab', JSON.stringify({ from: prefs.from, w: prefs.w, workers: prefs.workers, random: prefs.random }));
+const savePrefs = () => localStorage.setItem('lab', JSON.stringify({ from: prefs.from, w: prefs.w, workers: prefs.workers, random: prefs.random, explore: prefs.explore }));
 
 function out(n: number): string {
   return dec.decode(new Uint8Array(H.W.memory.buffer, H.W.out_ptr(), n));
@@ -138,6 +151,19 @@ function esc(s: string): string {
 export function initLab(hooks: LabHooks): void {
   H = hooks;
   H.pool.resize(prefs.workers);
+  initPlan(plan, () => {
+    if (!invalidPlan(plan)) localStorage.setItem('lab-plan', JSON.stringify(plan));
+    syncForm();
+  });
+  $('#labMode').onclick = e => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-search]');
+    if (!b || state || measuring) return;
+    prefs.explore = b.dataset.search === '1';
+    savePrefs();
+    syncForm();
+    if (!prefs.explore) draw();
+  };
+  $('#exploreCalibrate').onclick = () => void measureSpeed();
   $('#labFrom').onclick = (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-from]');
     if (b && !state) { prefs.from = b.dataset.from!; savePrefs(); syncForm(); }
@@ -153,7 +179,7 @@ export function initLab(hooks: LabHooks): void {
   };
   const workers = $<HTMLInputElement>('#labWorkers');
   workers.max = String(Pool.cores());
-  workers.oninput = () => { prefs.workers = +workers.value; H.pool.resize(prefs.workers); savePrefs(); syncForm(); };
+  workers.oninput = () => { delete pace.train; delete pace.test; prefs.workers = +workers.value; H.pool.resize(prefs.workers); savePrefs(); syncForm(); };
   $('#labStart').onclick = () => (running ? pause() : start());
   $('#labReset').onclick = reset;
   $('#labDownload').onclick = download;
@@ -260,34 +286,154 @@ function showTab(tab: string): void {
 /** "What to train": built-in strategies, then the user's own. */
 function renderFrom(): void {
   const mine = strategies();
-  if (!BUILTIN.includes(prefs.from) && !mine.some((s) => s.name === prefs.from)) prefs.from = 'hunter';
-  $('#labFrom').innerHTML = [...BUILTIN, ...mine.map((s) => s.name)]
+  const choices = builtins().filter(([, kind]) => kind !== 'random').map(([name]) => name);
+  if (!choices.includes(prefs.from) && !mine.some((s) => s.name === prefs.from)) prefs.from = 'hunter';
+  $('#labFrom').innerHTML = [...choices, ...mine.map((s) => s.name)]
     .map((s) => `<button data-from="${esc(s)}"><span class="dot" style="background:${strategyCss(s)}"></span>${esc(s)}</button>`)
     .join('');
   syncForm();
 }
 
 function kindOf(name: string): string {
-  return BUILTIN.includes(name) ? (name === 'neural' || name === 'radar' || name === 'tracker' || name === 'pursuit' ? name : 'field') : (strategies().find((m) => m.name === name)?.kind ?? 'field');
+  return builtins().find(([label]) => label === name)?.[1] ?? strategies().find((m) => m.name === name)?.kind ?? 'field';
 }
 
-function settingsText(): string {
+function settingsText(seed = Math.floor(Math.random() * 1e9), random = prefs.random): string {
   return [
     `from = ${prefs.from}`,
     // Nets have ~100+ weights: more pairs for a usable direction estimate.
     `pairs = ${['neural', 'radar'].includes(kindOf(prefs.from)) ? PAIRS * 2 : PAIRS}`,
-    `games = ${Math.max(4, Math.min(12, prefs.workers))}`,
+    `games = ${batchSize()}`,
     `minutes = ${MINUTES}`,
     `gens = 0`,
-    `seed = ${Math.floor(Math.random() * 1e9)}`,
+    `seed = ${seed}`,
     `w_life = ${prefs.w[0]}`,
     `w_place = ${prefs.w[1]}`,
     `w_size = ${prefs.w[2]}`,
-    `random = ${prefs.random ? 1 : 0}`,
+    `random = ${random ? 1 : 0}`,
   ].join('\n');
 }
 
+function initializeStart(seed: number): string {
+  input(settingsText(seed, true));
+  const result = H.W.train_new();
+  if (result < 0) throw new Error(out(-result));
+  return out(H.W.train_save());
+}
+
+function loadStart(text: string): void {
+  input(text);
+  const result = H.W.train_load();
+  if (result < 0) throw new Error(out(-result));
+}
+
+// The page has a single trainer. Switch complete checkpoints only between
+// batches, never while a worker can still submit a result to the old one.
+async function trainBatch(gen: number, games: number): Promise<string> {
+  const jobs = Array.from({ length: games }, (_, k) => out(H.W.train_job(gen, k)));
+  const scores = await Promise.all(jobs.map(job => H.pool.run({ type: 'run', job })));
+  for (const [k, r] of scores.entries()) {
+    input(r.text!);
+    const result = H.W.train_submit(k);
+    if (result < 0) throw new Error(out(-result));
+    if ((result === 1) !== (k === games - 1)) throw new Error('Unexpected generation boundary');
+  }
+  return out(H.W.train_save());
+}
+
+function testBatch(seed: number, games: number) {
+  const current = out(H.W.train_champion()).replace(/^label = .*$/m, 'label = lab-current');
+  const reference = out(H.W.train_reference()).replace(/^label = .*$/m, 'label = lab-start');
+  return compareGames(current, reference, state?.weights ?? prefs.w, seed, games);
+}
+
+async function measureSpeed() {
+  if (state || measuring) return;
+  measuring = true;
+  error = '';
+  syncForm();
+  try {
+    initializeStart(123);
+    const start = performance.now();
+    await trainBatch(0, batchSize());
+    const middle = performance.now();
+    await testBatch(800_000_000, batchSize());
+    const waveMs = 1000 * Math.ceil(batchSize() / prefs.workers);
+    pace.train = (middle - start) / waveMs;
+    pace.test = (performance.now() - middle) / waveMs;
+  } catch (e) {
+    error = String(e);
+  } finally {
+    H.W.train_clear();
+    measuring = false;
+    syncForm();
+  }
+}
+
+async function runSearch(s: Search) {
+  const id = runId;
+  try {
+    while (search === s) {
+      const step = nextStep(s);
+      loadStart(step.entrant.save);
+      const workers = prefs.workers;
+      const start = performance.now();
+      if (step.testing) {
+        const result = pairedScore(await testBatch(step.seed, step.games));
+        s.elapsed += (performance.now() - t0) / 1000;
+        winner = rank(s, result);
+      } else {
+        step.entrant.save = await trainBatch(step.gen, step.games);
+        s.trained++;
+        s.elapsed += (performance.now() - t0) / 1000;
+      }
+      t0 = performance.now();
+      if (workers === prefs.workers) {
+        const key = step.testing ? 'test' : 'train';
+        const sample = (t0 - start) / (1000 * Math.ceil(step.games / workers));
+        pace[key] = (pace[key] ?? sample) * 0.8 + sample * 0.2;
+      }
+      if (winner) {
+        loadStart(s.pending[0].save);
+        refresh();
+        selected = state!.gen - 1;
+        elapsed = s.elapsed;
+        search = null;
+        showWinner(winner);
+      }
+      persistRun();
+      syncForm();
+      if (winner) {
+        draw();
+        renderGen();
+        // Selection is optimistically biased. Only independent tests belong
+        // on the progress chart or may qualify a bot for a proposal.
+        const failed = await runTest(true) || await runTest();
+        if (failed || pausing) return stopRunning(failed);
+        void probe();
+        return void runGeneration(id);
+      }
+      if (pausing) return stopRunning();
+    }
+  } catch (e) {
+    if (id === runId) stopRunning(String(e));
+  }
+}
+
 function start(): void {
+  if (measuring) return;
+  if (!state && prefs.explore) {
+    try {
+      search = newSearch(structuredClone(plan), batchSize(), Math.floor(Math.random() * 1e9), initializeStart);
+      refresh();
+      persistRun();
+    } catch (e) {
+      error = String(e);
+      H.W.train_clear();
+      syncForm();
+      return;
+    }
+  }
   if (!state) {
     input(settingsText());
     const r = H.W.train_new();
@@ -302,7 +448,8 @@ function start(): void {
   error = '';
   t0 = performance.now();
   syncForm();
-  void runGeneration(runId);
+  if (search) void runSearch(search);
+  else void runGeneration(runId);
 }
 
 function pause(): void {
@@ -318,6 +465,9 @@ function reset(): void {
   unitOps = [];
   probing = probeAgain = false;
   state = null;
+  search = winner = null;
+  saveWarning = error = '';
+  showWinner(null);
   tests = [];
   H.W.train_clear();
   localStorage.removeItem(RUN_KEY);
@@ -425,7 +575,16 @@ async function runGeneration(id: number): Promise<void> {
 
 /** Buttons, sliders and the status line. */
 function syncForm(): void {
-  const locked = !!state;
+  const locked = !!state || measuring;
+  const exploring = !!search || (!state && prefs.explore);
+  for (const b of document.querySelectorAll<HTMLButtonElement>('#labMode button')) {
+    b.disabled = locked;
+    b.classList.toggle('on', (b.dataset.search === '1') === exploring);
+  }
+  $('#labExplore').classList.toggle('hidden', !exploring);
+  $('.labtrain').classList.toggle('hidden', exploring);
+  for (const id of ['#labRandomRow', '#labSave', '#labEvaluation']) $(id).classList.toggle('hidden', exploring);
+  if (exploring) drawPlan(search?.plan ?? plan, search, search?.batch ?? batchSize(), prefs.workers, pace, measuring, saveWarning);
   for (const b of document.querySelectorAll<HTMLButtonElement>('#labFrom [data-from]')) {
     b.classList.toggle('on', b.dataset.from === (state?.label ?? prefs.from));
     b.disabled = locked;
@@ -441,11 +600,13 @@ function syncForm(): void {
   rnd.disabled = locked;
   $('#labLocked').classList.toggle('hidden', !locked);
   const workers = $<HTMLInputElement>('#labWorkers');
+  workers.disabled = measuring;
   workers.value = String(prefs.workers);
   $('#labWorkersN').textContent = `${prefs.workers} of ${Pool.cores()}`;
   const startBtn = $<HTMLButtonElement>('#labStart');
-  startBtn.textContent = running ? (pausing ? 'Pausing…' : 'Pause') : state ? 'Continue training' : 'Start training';
-  startBtn.disabled = pausing;
+  startBtn.textContent = running ? (pausing ? 'Pausing…' : 'Pause') : exploring ? (search ? 'Continue exploring' : 'Start exploration') : state ? 'Continue training' : 'Start training';
+  const noScore = (state?.weights ?? prefs.w).every((w: number) => w === 0);
+  startBtn.disabled = measuring || pausing || noScore || (exploring && !search && !!invalidPlan(plan));
   $<HTMLButtonElement>('#labReset').disabled = !state || running;
   const has = !!state?.history.length;
   $<HTMLButtonElement>('#labDownload').disabled = !has;
@@ -454,13 +615,13 @@ function syncForm(): void {
   name.disabled = !has;
   if (has && !name.value) name.value = freeName(`${state!.label.replace(/-t\d+$/, '')}-t`);
   $('#labMineN').textContent = strategies().length ? String(strategies().length) : '';
-  $('#labStatus').innerHTML = error ? `<span class="err">Error: ${esc(error)}</span>` : statusHtml();
+  $('#labStatus').innerHTML = error ? `<span class="err">Error: ${esc(error)}</span>` : noScore ? 'Choose at least one nonzero score weight.' : exploring ? search ? (running ? (pausing ? 'Pausing after this batch…' : 'Exploring random starts…') : 'Exploration paused.') : 'Set the rounds and test budget before starting.' : statusHtml();
   renderPropose();
-  const card = !state ? '' : running ? `Training ${state.label}: generation ${state.gen + 1}…` : `${state.label}: ${state.gen} generations trained (paused)`;
+  const card = search ? `Exploring ${state!.label} · round ${search.rankings.length} of ${search.plan.length}${running ? '' : ' (paused)'}` : !state ? '' : running ? `Training ${state.label}: generation ${state.gen + 1}…` : `${state.label}: ${state.gen} generations trained (paused)`;
   H.status(card);
 }
 
-const SIGNAL_TIP = '**Signal**\nEvery game of a generation gives its own direction for the next step; the step follows their average. Signal = the share of that average that is real, not game luck, judged by how much the games disagree (1 = all signal, 0 = all luck), averaged over the last 5 generations.\n**Each step is scaled by it**: when a generation is mostly luck, the bot barely moves instead of wandering off.';
+const SIGNAL_TIP = '**Signal**\nEvery game of a generation gives its own direction for the next step; the step follows their average. Signal = an estimate of how much of that direction is repeatable, based on how much the games disagree, averaged over the last 5 generations.\n**Each step is scaled by it**: when a generation is mostly luck, the bot barely moves instead of wandering off.';
 
 /** Recent generations' signal share (older runs: how much their game halves agreed), or null. */
 function signal(): { a: number; label: string; cls: string } | null {
@@ -536,6 +697,7 @@ function genAt(c: HTMLCanvasElement, x: number): number {
 }
 
 function draw(): void {
+  if (search || (!state && prefs.explore)) return;
   drawScore();
   drawGenes();
 }
@@ -651,9 +813,6 @@ function drawScore(): void {
   }
 }
 
-/** The bot after `g` generations (the one tested at generation g). */
-const botAfter = (g: number): number[] => (g === 0 ? state!.start : state!.history[g]?.champ ?? state!.current);
-
 function genTip(g: number): string {
   const t = testAt(g);
   const lines = [g === 0 ? '**Baseline** (before training)' : `**Generation ${g}**`];
@@ -664,18 +823,19 @@ function genTip(g: number): string {
         ? `The random starting bot against ${vs}: **${t.ratio.toFixed(2)}× ± ${t.se.toFixed(2)}** over ${t.games} fresh games.`
         : `The starting bot against itself: **${t.ratio.toFixed(2)}× ± ${t.se.toFixed(2)}** over ${t.games} fresh games.\nThat ± range is pure luck: later tests need to clear it.`)
       : `Test: **${t.ratio.toFixed(2)}× ± ${t.se.toFixed(2)}** ${vs} over ${t.games} fresh games${isGood(t) ? ' · clearly better' : ''}`);
+    if (!t.paired) lines.push('Older scoring method (average of game ratios). Run a new test to compare average scores.');
     if (t.each?.length) {
       const e = [...t.each].sort((a, b) => a - b);
       lines.push(`Better in ${e.filter((v) => v > 1).length} of ${e.length} games · single games from ${e[0].toFixed(2)}× to ${e[e.length - 1].toFixed(2)}× (the dots)`);
     }
     if (t.revertedTo != null) lines.push(`Clearly worse than the best bot so far, so training **went back** to ${t.revertedTo ? `the bot of generation ${t.revertedTo}` : 'the starting bot'}.`);
   } else if (g > 0) lines.push(`Not tested (every ${TEST_EVERY} generations).`);
-  const d = refDist(botAfter(g));
+  const d = refDist(botAfter(state!, g).genes);
   if (d != null) lines.push(`Its settings are **${distPct(d)}** of their range away from the built-in's (the random start: ${distPct(refDist(state!.start)!)}).`);
   const h = state!.history[g - 1];
   if (h) {
     lines.push(`It moved ${(h.step * 100).toFixed(2)}% of the gene ranges after this generation.`);
-    if (h.signal != null) lines.push(`Signal: **${(h.signal * 100).toFixed(0)}%** of its step direction was real, not luck; the step was scaled by that.`);
+    if (h.signal != null) lines.push(`Signal: **${(h.signal * 100).toFixed(0)}%** estimated from agreement across games. The step was scaled by that amount.`);
     if (h.agree != null) lines.push(`Its two game halves agreed on the direction: ${h.agree.toFixed(2)} (1 = same, 0 = luck) · trial size ${h.sigma.toFixed(3)}`);
     lines.push('**Click** for the details and its games.');
   }
@@ -717,6 +877,7 @@ function drawGenes(): void {
     return;
   }
   const n = Math.max(1, hist.length);
+  const columns = hist.map((_, i) => botAfter(state!, i + 1).genes);
   const refW = ref ? 22 : 0;
   const cw = (w - left - 4 - refW) / (n + 1);
   genes.forEach(([name, lo, hi], r) => {
@@ -727,8 +888,8 @@ function drawGenes(): void {
     const col = (v: number) => heat((v - lo) / Math.max(1e-9, hi - lo));
     x.fillStyle = col(state!.start[r]);
     x.fillRect(left, y, cw - 1, rowH - 2);
-    hist.forEach((g, i) => {
-      x.fillStyle = col(g.champ[r]);
+    columns.forEach((values, i) => {
+      x.fillStyle = col(values[r]);
       x.fillRect(left + (i + 1) * cw, y, Math.ceil(cw), rowH - 2);
     });
     if (ref) {
@@ -745,7 +906,7 @@ function drawGenes(): void {
 
 /** The net as a graph, at the selected generation. */
 function drawNet(c: HTMLCanvasElement): void {
-  const g = state!.history[selected]?.champ ?? state!.current;
+  const { genes: g, active } = botAfter(state!, selected < 0 ? state!.gen : selected + 1);
   if (netKind !== state!.kind) { netKind = state!.kind; netPin = netHover = null; }
   const h = state!.kind === 'radar' ? 520 : 540;
   const x = sizeCanvas(c, h);
@@ -754,7 +915,6 @@ function drawNet(c: HTMLCanvasElement): void {
     ? `All ${g.length} weights ${gen}, as ${state!.ref ? `difference to the built-in ${state!.label}'s weights (${distPct(refDist(g)!)} of the ranges away; the random start was ${distPct(refDist(state!.start)!)})` : 'change since the starting bot'}. Hover a node to see what goes in and out; click to pin it.`
     : `All ${g.length} weights ${gen}. Hover a node to see what goes in and out; click to pin it.`;
   $('#labNetMode [data-nm="change"]').textContent = state!.ref ? 'Difference to the built-in' : 'Change since start';
-  const active = state!.history[selected]?.active ?? state!.active;
   netLayout = drawNetGraph(x, c.clientWidth, h, { kind: state!.kind as NetKind, g, start: state!.ref ?? state!.start, startName: state!.ref ? `the built-in ${state!.label}` : undefined, mode: netMode, active }, netPin ?? netHover);
   const info = $('#labNetInfo');
   info.classList.remove('hidden');
@@ -835,7 +995,7 @@ function applyUnitOps(): string {
 /** Measure how much each hidden unit of the current bot matters, in a game of
  *  its own (low priority: it fills workers training leaves idle). */
 async function probe(): Promise<void> {
-  if (!state || !isNet()) return;
+  if (!state || search || !isNet()) return;
   if (probing) { probeAgain = true; return; }
   const n = H.W.train_probe();
   if (!n) return;
@@ -886,9 +1046,8 @@ function geneTip(c: HTMLCanvasElement, ox: number, oy: number): string | undefin
   const cw = (c.clientWidth - left - 4 - (state.ref ? 22 : 0)) / (n + 1);
   const col = Math.min(n - 1, Math.floor((ox - left) / cw) - 1);
   const [name, lo, hi] = genes[r];
-  const g = state.history[Math.max(0, Math.min(state.history.length - 1, col))];
   const lines = [`**${name}** · range ${f(lo)} … ${f(hi)}`, `Starting bot: ${f(state.start[r])}`];
-  if (g && col >= 0) lines.push(`Generation ${col + 1}: **${f(g.champ[r])}**`);
+  if (col >= 0 && col < state.history.length) lines.push(`Generation ${col + 1}: **${f(botAfter(state, col + 1).genes[r])}**`);
   if (state.ref) lines.push(`Built-in ${state.label}: ${f(state.ref[r])}`);
   lines.push('Dark = low · cyan = middle · yellow = high');
   return lines.join('\n');
@@ -973,21 +1132,40 @@ function download(): void {
 /** Why a pull request is not possible for this run (null = it is). */
 function canPropose(): string | null {
   if (!state?.history.length) return 'Train first.';
+  const last = currentTest();
+  if (last && !last.paired) return 'This result used the old scoring method. Run a fresh test first.';
+  if (builtins().some(([name]) => name === state!.label) && state.label.endsWith('-base')) return 'This run compares against the hand-wired original. To propose a replacement, train against the current built-in.';
   if (!BUILTIN.includes(state.label)) return `Only runs that start from a built-in strategy can replace it; this one started from your “${state.label}”.`;
   if (state.weights.some((v) => v !== 1)) return 'Only runs with the default score weights (×1.0 each), so every built-in is judged the same way.';
   return null;
 }
 
+function compareGames(champ: string, start: string, w: number[], seed0: number, games: number) {
+  // 40 bots under test (25%) among 120 in the normal mix; they have one life each.
+  const roster = 'lab-current:20, lab-start:20, 120';
+  // Only these two custom labels occur in the test roster. A saved
+  // strategy named lab-start or lab-current must not shadow either one.
+  const strategiesText = [champ, start].join('\n%%\n');
+  return Promise.all(Array.from({ length: games }, async (_, k) => {
+      const r = await H.pool.run({ type: 'compare', job: `seed=${seed0 + k}\nticks=${MINUTES * 1500}\nroster=${roster}\nonce=lab-current,lab-start\n`, strategies: strategiesText }, true);
+      // Per strategy: rel life, place, size (vs the average player), then raw.
+      const get = (l: string) => r.text!.trim().split('\n').find((x) => x.startsWith(`${l}\t`))!.split('\t')[2].split(' ').map(Number);
+      const tot = (v: number[]) => (v[0] * w[0] + v[1] * w[1] + v[2] * w[2]) / Math.max(1e-9, w[0] + w[1] + w[2]);
+      const [c, s0] = [get('lab-current'), get('lab-start')];
+      return { current: tot(c), reference: tot(s0), c, s: s0 };
+    }));
+}
+
 /** Plays the current bot against the starting bot in fresh games, paired game by
  *  game, and adds the result to `tests`. Returns an error message, or ''. */
-async function runTest(): Promise<string> {
+async function runTest(baseline = false): Promise<string> {
   if (!state || testing) return '';
   testing = true;
   renderPropose();
   drawScore();
   const id = runId;
   const base = state.label;
-  const gen = state.gen;
+  const gen = baseline ? 0 : state.gen;
   const w = state.weights;
   // The run's exact starting genome (a built-in may have changed since the run began).
   const startText = out(H.W.train_start());
@@ -995,33 +1173,19 @@ async function runTest(): Promise<string> {
   const start = (state.random ? out(H.W.train_reference()) : startText).replace(/^label = .*$/m, 'label = lab-start');
   // Baseline: exactly the starting bot on both sides (the champion would differ by rounding).
   const champ = (gen === 0 ? startText : out(H.W.train_champion())).replace(/^label = .*$/m, 'label = lab-current');
-  // 40 bots under test (25%) among 120 in the normal mix; they have one life each.
-  const roster = 'lab-current:20, lab-start:20, 120';
-  const strategiesText = [H.pool.strategies, champ, start].filter(Boolean).join('\n%%\n');
   const seed0 = 900_000_000 + Math.floor(Math.random() * 1e6);
   let failed = '';
   try {
-    const results = await Promise.all(Array.from({ length: TEST_GAMES }, async (_, k) => {
-      const r = await H.pool.run({ type: 'compare', job: `seed=${seed0 + k}\nticks=${MINUTES * 1500}\nroster=${roster}\nonce=lab-current,lab-start\n`, strategies: strategiesText }, true);
-      // Per strategy: rel alive, place, size (vs the average player), then raw.
-      const get = (l: string) => r.text!.trim().split('\n').find((x) => x.startsWith(`${l}\t`))!.split('\t')[2].split(' ').map(Number);
-      const tot = (v: number[]) => (v[0] * w[0] + v[1] * w[1] + v[2] * w[2]) / Math.max(1e-9, w[0] + w[1] + w[2]);
-      const [c, s0] = [get('lab-current'), get('lab-start')];
-      return { ratio: tot(c) / tot(s0), c, s: s0 };
-    }));
+    const results = await compareGames(champ, start, w, seed0, TEST_GAMES);
     if (id !== runId) return '';
-    const ratios = results.map((r) => r.ratio);
+    const summary = pairedScore(results);
     const avg = (f: (r: (typeof results)[number]) => number) => results.reduce((a, r) => a + f(r), 0) / results.length;
-    const n = ratios.length;
-    const mean = ratios.reduce((a, b) => a + b, 0) / n;
-    const sd = Math.sqrt(ratios.reduce((a, b) => a + (b - mean) ** 2, 0) / (n - 1));
-    const se = sd / Math.sqrt(n);
     const t: Test = {
-      gen, ratio: mean, se, z: (mean - 1) / se, games: n, base, text: champ.replace(/^label = .*$/m, `label = ${base}`),
+      gen, paired: true, ...summary, games: results.length, base, text: champ.replace(/^label = .*$/m, `label = ${base}`),
       cur: [0, 1, 2].map((k) => avg((r) => r.c[3 + k])),
       start: [0, 1, 2].map((k) => avg((r) => r.s[3 + k])),
       part: [0, 1, 2].map((k) => avg((r) => r.c[k]) / Math.max(1e-9, avg((r) => r.s[k]))),
-      each: ratios.map((v) => Math.round(v * 1000) / 1000),
+      each: results.filter((r) => r.reference > 0).map((r) => Math.round(r.current / r.reference * 1000) / 1000),
     };
     tests = [...tests.filter((o) => o.gen !== gen), t].sort((a, b) => a.gen - b.gen);
     persistRun();
@@ -1044,20 +1208,23 @@ async function runTest(): Promise<string> {
  *  combined standard errors. */
 function maybeRevert(): void {
   const t = latest();
-  if (!state || !t || t.gen === 0 || t.revertedTo != null) return;
+  if (!state || !t?.paired || t.gen === 0 || t.revertedTo != null) return;
+  // Old saves only have the individual ratios. Their paired means cannot
+  // be reconstructed, so do not compare a new result to an old estimate.
+  const comparable = tests.filter((o) => o.paired || (o.gen === 0 && !state!.random));
   // The current bot: the tests since the last rollback, at most the last two.
   let lastBack = -1;
-  tests.forEach((o, i) => { if (o.revertedTo != null) lastBack = i; });
-  const mine = tests.slice(lastBack + 1).filter((o) => o.gen > 0).slice(-2);
+  comparable.forEach((o, i) => { if (o.revertedTo != null) lastBack = i; });
+  const mine = comparable.slice(lastBack + 1).filter((o) => o.gen > 0).slice(-2);
   if (mine.length < 2) return;
   const pool = (xs: Test[]) => ({ v: xs.reduce((a, o) => a + o.ratio, 0) / xs.length, se: Math.hypot(...xs.map((o) => o.se)) / xs.length });
   const now = pool(mine);
   // Earlier bots, each with its neighbors. The baseline is exactly 1.0 (the
   // starting bot), so a bad first stretch still goes back to the start.
   let best: { gen: number; v: number; se: number } | null = null;
-  tests.forEach((o, i) => {
+  comparable.forEach((o, i) => {
     if (o.gen >= mine[0].gen) return;
-    const e = o.gen === 0 ? (state!.random ? { v: o.ratio, se: o.se } : { v: 1, se: 0 }) : pool([tests[i - 1], o, tests[i + 1]].filter((x) => x && x.gen > 0 && x.gen < mine[0].gen));
+    const e = o.gen === 0 ? (state!.random ? { v: o.ratio, se: o.se } : { v: 1, se: 0 }) : pool([comparable[i - 1], o, comparable[i + 1]].filter((x) => x && x.gen > 0 && x.gen < mine[0].gen));
     if (!best || e.v > best.v) best = { gen: o.gen, ...e };
   });
   const b = best as { gen: number; v: number; se: number } | null;
@@ -1078,30 +1245,34 @@ function renderPropose(): void {
   const testBtn = $<HTMLButtonElement>('#labTest');
   const pr = $<HTMLButtonElement>('#labPR');
   const msg = $('#labTestMsg');
-  testBtn.disabled = testing || !state;
+  testBtn.disabled = testing || !state || !!search;
   testBtn.textContent = testing ? 'Testing…' : 'Test now';
   const good = !!test && isGood(test);
+  const baseline = state?.random ? testAt(0) : undefined;
+  const progress = baseline?.paired && test?.paired && test.gen > 0
+    ? `<br>Random start ${baseline.ratio.toFixed(2)}× → generation ${test.gen} ${test.ratio.toFixed(2)}×`
+    : '';
   pr.disabled = !good || why !== null;
   pr.textContent = state && BUILTIN.includes(state.label) ? `Propose as the new built-in ${state.label}` : 'Propose as a new built-in';
-  const vs = state ? (BUILTIN.includes(state.label) ? `the built-in ${state.label}` : `your ${state.label}`) : '';
+  const vs = state ? (builtins().some(([name]) => name === state!.label) ? `the built-in ${state.label}` : `your ${state.label}`) : '';
   let reason: string;
   if (why) reason = why;
   else if (testing) reason = `Playing ${TEST_GAMES} fresh games against ${vs}…`;
   else if (!test || test.gen === 0) reason = `Not tested yet. Every ${TEST_EVERY} generations (and when you pause), the current bot plays ${TEST_GAMES} fresh games against ${vs}.`;
   else if (good) reason = `Clearly better: ${test.ratio.toFixed(2)}× ± ${test.se.toFixed(2)} ${vs} over ${test.games} fresh games (generation ${test.gen}).\nOpens GitHub with the new genome file ready; you then propose the change as a pull request.`;
-  else reason = `Not clearly better yet: ${test.ratio.toFixed(2)}× ± ${test.se.toFixed(2)} ${vs} over ${test.games} fresh games (generation ${test.gen}).\nNeeded: at least +3% and more than 2.5 × the ± range above 1.0, so it is not luck.`;
+  else reason = `Not clearly better yet: ${test.ratio.toFixed(2)}× ± ${test.se.toFixed(2)} ${vs} over ${test.games} fresh games (generation ${test.gen}).\nNeeded: at least +3% and at least 2.5 standard errors above 1.0. Repeated tests can still give false positives.`;
   $('#labPRWrap').dataset.tip = `**${pr.textContent}**\n${reason}`;
   if (state?.random && test?.gen === 0 && !testing && latest()?.revertedTo == null) {
     msg.innerHTML = `Baseline: the random starting bot is <b>${test.ratio.toFixed(2)}× ± ${test.se.toFixed(2)}</b> the built-in ${esc(state.label)}. Next test after generation ${TEST_EVERY}.`;
     return;
   }
-  msg.innerHTML = !state ? `Before training, and every ${TEST_EVERY} generations, the bot plays ${TEST_GAMES} fresh games against the starting bot.`
+  msg.innerHTML = !state ? `Before training, and every ${TEST_EVERY} generations, the bot plays ${TEST_GAMES} fresh games against the selected strategy.`
     : testing ? `Testing against ${esc(vs)}…`
     : !test ? `Tested every ${TEST_EVERY} generations.`
     : test.gen === 0 ? (latest()?.revertedTo === 0
       ? `The test after generation ${latest()!.gen} was clearly worse than the starting bot (${latest()!.ratio.toFixed(2)}×), so training went back to the start and tries again from there.`
       : `Baseline: ${test.ratio.toFixed(2)}× ± ${test.se.toFixed(2)}, the starting bot against itself (pure luck). Next test after generation ${TEST_EVERY}.`)
-    : `<b class="${good ? 'up' : ''}">${test.ratio.toFixed(2)}× ± ${test.se.toFixed(2)}</b> vs ${esc(vs)} (generation ${test.gen}, ${test.games} fresh games)${good ? ' · clearly better' : ' · could still be luck'}${latest()?.revertedTo != null ? `<br>The test after generation ${latest()!.gen} was clearly worse (${latest()!.ratio.toFixed(2)}×), so training went back to this bot.` : ''}${why && state.history.length ? `<br>${esc(why)}` : ''}`;
+    : `<b class="${good ? 'up' : ''}">${test.ratio.toFixed(2)}× ± ${test.se.toFixed(2)}</b> vs ${esc(vs)} (generation ${test.gen}, ${test.games} fresh games)${good ? ' · clearly better' : test.z <= -2.5 ? ' · below reference' : ' · inconclusive'}${progress}${latest()?.revertedTo != null ? `<br>The test after generation ${latest()!.gen} was clearly worse (${latest()!.ratio.toFixed(2)}×), so training went back to this bot.` : ''}${why && state.history.length ? `<br>${esc(why)}` : ''}`;
 }
 
 function openPR(): void {
@@ -1127,10 +1298,19 @@ const RUN_KEY = 'lab-run';
 
 /** Store the run after every generation, so a reload can continue it. */
 function persistRun(): void {
+  if (search) {
+    try {
+      localStorage.setItem(RUN_KEY, JSON.stringify({ search, pace }));
+      saveWarning = '';
+    } catch {
+      saveWarning = 'Storage full. Keep this page open to retain the latest exploration progress.';
+    }
+    return;
+  }
   const n = H.W.train_save();
   if (!n) return;
   try {
-    localStorage.setItem(RUN_KEY, JSON.stringify({ text: out(n), elapsed, tests }));
+    localStorage.setItem(RUN_KEY, JSON.stringify({ text: out(n), elapsed, tests, winner }));
   } catch {
     // Over the storage quota: the run just won't survive a reload.
   }
@@ -1140,11 +1320,21 @@ function restoreRun(): void {
   const raw = localStorage.getItem(RUN_KEY);
   if (!raw) return;
   try {
-    const saved = JSON.parse(raw) as { text: string; elapsed: number; tests?: Test[]; test?: Test | null };
+    const saved = JSON.parse(raw) as { text: string; elapsed: number; tests?: Test[]; test?: Test | null; search?: Search; pace?: Pace; winner?: Winner };
+    if (saved.search) {
+      loadStart(saved.search.pending[0].save);
+      refresh();
+      search = saved.search;
+      Object.assign(pace, saved.pace);
+      syncForm();
+      return;
+    }
     input(saved.text);
     const r = H.W.train_load();
     if (r < 0) throw new Error(out(-r));
     refresh();
+    winner = saved.winner ?? null;
+    showWinner(winner);
     elapsed = saved.elapsed;
     tests = saved.tests ?? (saved.test ? [saved.test] : []);
     selected = (state?.history.length ?? 0) - 1;
@@ -1164,9 +1354,13 @@ function saveChampion(): void {
   const msg = $('#labSaveMsg');
   const problem = nameProblem(name);
   if (problem) { msg.innerHTML = `<span class="err">${esc(problem)}</span>`; return; }
-  const p = parse(out(H.W.train_champion()));
+  const genome = out(H.W.train_champion());
+  const p = parse(genome);
   if (!p) return;
-  addStrategy(name, p.kind, p.genome, { from: state.label, score: currentTest()?.gen ? currentTest()!.ratio : undefined });
+  // Tests finish asynchronously. Only attach a result for this exact bot.
+  const test = currentTest();
+  const score = test?.paired && test.gen && test.text === genome.replace(/^label = .*$/m, `label = ${state.label}`) ? test.ratio : undefined;
+  addStrategy(name, p.kind, p.genome, { from: state.label, score });
   msg.innerHTML = `Saved as <b>${esc(name)}</b>. Find it under My strategies.`;
   $<HTMLInputElement>('#labName').value = freeName(`${state.label.replace(/-t\d+$/, '')}-t`);
 }
@@ -1245,6 +1439,7 @@ function mineAction(act: string, name: string, b: HTMLElement): void {
   } else if (act === 'train') {
     if (running) { showShared('<span class="err">Pause and reset the current training run first.</span>'); return; }
     if (state) reset();
+    prefs.explore = false;
     prefs.from = name;
     savePrefs();
     renderFrom();
