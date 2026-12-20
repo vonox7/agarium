@@ -133,7 +133,8 @@ pub fn preset(name: &str) -> Option<Spec> {
 pub fn builtin(name: &str) -> Option<Spec> {
     // Old name, kept so earlier rosters and replays still load.
     let name = if name == "glutton" { "farmer" } else { name };
-    let field = |label: &str, g: [f32; 11]| Spec { kind: "field".into(), label: label.into(), genome: g.to_vec() };
+    // The hand-made field strategies (slacks at 0: the eat rule itself).
+    let field = |label: &str, g: [f32; field::OWN]| Spec { kind: "field".into(), label: label.into(), genome: [&g[..], &[0.0, 0.0]].concat() };
     //                     food prey threat margin virus wall wmarg hide split smax minp
     Some(match name {
         "hunter" => field("hunter", [1.0, 3.0, 4.0, 200.0, 0.5, 2.0, 200.0, 0.0, 1.0, 4.0, 0.06]),
@@ -143,8 +144,10 @@ pub fn builtin(name: &str) -> Option<Spec> {
         // The hunter's weights, plus motion: compare with `hunter`, or with
         // `tracker{lookahead=0;approach=0}`, which plays exactly like it.
         "tracker" => {
-            let mut g = builtin("hunter")?.genome;
-            g.extend_from_slice(&defaults("tracker")[g.len()..]);
+            let hunter = builtin("hunter")?.genome;
+            let mut g = hunter[..field::OWN].to_vec();
+            g.extend_from_slice(&defaults("tracker")[field::OWN..field::OWN + 3]);
+            g.extend_from_slice(&hunter[field::OWN..]);
             Spec { kind: "tracker".into(), label: "tracker".into(), genome: g }
         }
         "neural" => Spec { kind: "neural".into(), label: "neural".into(), genome: neural::default_genome() },
@@ -160,12 +163,25 @@ pub fn builtin(name: &str) -> Option<Spec> {
 /// fires). Outputs since removed (the last one, "eject") are dropped. Field
 /// and random genome lists drop their removed last gene.
 pub fn upgrade_genome(kind: &str, g: Vec<f32>) -> Vec<f32> {
+    // Genomes from before the slacks (always last) get them at 0: the same play.
+    let slacks = |mut g: Vec<f32>, n: usize| {
+        if g.len() + 2 == n {
+            g.extend([0.0, 0.0]);
+        }
+        g
+    };
     match kind {
-        "neural" => upgrade_neural(g),
-        "radar" => upgrade_radar(g),
+        "neural" => slacks(upgrade_neural(g), neural::N_GENES),
+        "radar" => slacks(upgrade_radar(g), radar::N_GENES),
         // Field: "memory" (4) and "forget_secs" (12) were removed, and before
-        // that the last gene ("virus_shot", 13).
-        "field" if g.len() == 13 || g.len() == 14 => g.iter().enumerate().filter(|&(i, _)| i != 4 && i < 12).map(|(_, v)| *v).collect(),
+        // that the last gene ("virus_shot", 13). 13 genes is also today's
+        // length (11 + the slacks): the old list has forget_secs (default 4)
+        // last, where today's has prey_slack (at most 0.5).
+        "field" if g.len() == 14 || (g.len() == 13 && g[12] > 0.5) => {
+            slacks(g.iter().enumerate().filter(|&(i, _)| i != 4 && i < 12).map(|(_, v)| *v).collect(), field::genes().len())
+        }
+        "field" => slacks(g, field::genes().len()),
+        "tracker" => slacks(g, field::tracker_genes().len()),
         // Their last gene was removed (eject_prob).
         "random" => {
             let n = genes(kind).map_or(g.len(), |v| v.len());
@@ -184,12 +200,12 @@ pub const REMOVED_GENES: &[&str] = &["virus_shot", "eject_prob", "memory", "forg
 /// at the prey). Older nets (x/y inputs, 105..141 genes) do not map onto the
 /// arrow-gain design and start over from its hand-wired genome.
 fn upgrade_neural(g: Vec<f32>) -> Vec<f32> {
-    use neural::{B1, B2, N_GENES, NH, NI, SPLIT, W2};
+    use neural::{B1, B2, N_GENES, N_WEIGHTS, NH, NI, SPLIT, W2};
     const OLD_NI: usize = 16;
     const OLD_NO: usize = 6;
     const OLD: usize = NH * OLD_NI + NH + OLD_NO * NH + OLD_NO;
     match g.len() {
-        N_GENES => g,
+        N_GENES | N_WEIGHTS => g,
         OLD => {
             let mut out = vec![0.0f32; N_GENES];
             for h in 0..NH {
@@ -220,7 +236,7 @@ fn upgrade_neural(g: Vec<f32>) -> Vec<f32> {
 /// * anything older (the x/y design) does not map onto the direction scorer
 ///   and starts over.
 fn upgrade_radar(g: Vec<f32>) -> Vec<f32> {
-    use radar::{HEAD, N_GENES, NA, NF, NH};
+    use radar::{HEAD, N_GENES, N_WEIGHTS, NA, NF, NH};
     // Before "split shot" went into the split unit: NA - 1 inputs + bias.
     const NO_SHOT: usize = HEAD + NA;
     const WITH_EJECT: usize = NO_SHOT + NA;
@@ -228,7 +244,7 @@ fn upgrade_radar(g: Vec<f32>) -> Vec<f32> {
     const OLD_NA: usize = NA;
     const SHOT: usize = 13; // feature index of "split shot" (after 12 channel features + size)
     match g.len() {
-        N_GENES => g,
+        N_GENES | N_WEIGHTS => g,
         NO_SHOT => {
             let mut out = g[..HEAD + NA - 1].to_vec();
             out.push(0.0);
@@ -432,10 +448,42 @@ mod upgrade_tests {
         assert_eq!(s.genome[0], 2.0);
         assert!(Spec::from_text("kind = random\neject_prob = 0.2\n").is_ok());
         let list = |kind: &str, n: usize| Spec::from_text(&format!("kind = {kind}\ngenes = {}\n", vec!["0.5"; n].join(" ")));
-        assert_eq!(list("field", 14).unwrap().genome.len(), 11);
-        assert_eq!(list("field", 13).unwrap().genome.len(), 11);
+        assert_eq!(list("field", 14).unwrap().genome.len(), 13);
+        // 13 genes: today's list (prey_slack <= 0.5 last) or the one with
+        // memory and forget_secs (default 4 last).
+        assert_eq!(list("field", 13).unwrap().genome, vec![0.5; 13]);
         let old = Spec::from_text("kind = field\ngenes = 0 1 2 3 4 5 6 7 8 9 10 11 12\n").unwrap();
-        assert_eq!(old.genome, vec![0.0, 1.0, 2.0, 3.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0]);
+        assert_eq!(old.genome, vec![0.0, 1.0, 2.0, 3.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 0.0, 0.0]);
         assert_eq!(list("random", 4).unwrap().genome.len(), 3);
+    }
+
+    /// Genomes from before the slack genes get both at 0 (the eat rule
+    /// itself), everything else unchanged.
+    #[test]
+    fn slacks_join_at_zero() {
+        let cases = [
+            ("field", field::OWN, field::genes().len()),
+            ("tracker", field::OWN + 3, field::tracker_genes().len()),
+            ("neural", neural::N_WEIGHTS, neural::N_GENES),
+            ("radar", radar::N_WEIGHTS, radar::N_GENES),
+        ];
+        for (kind, old, now) in cases {
+            let g: Vec<f32> = (0..old).map(|i| (i % 7) as f32 * 0.1 + 0.05).collect();
+            let up = upgrade_genome(kind, g.clone());
+            assert_eq!(up.len(), now, "{kind}");
+            assert_eq!(&up[..old], &g[..], "{kind}");
+            assert_eq!(&up[old..], &[0.0, 0.0], "{kind}");
+            assert_eq!(genes(kind).unwrap().len(), now);
+            let names: Vec<String> = genes(kind).unwrap()[old..].iter().map(|g| g.name.clone()).collect();
+            assert_eq!(names, ["threat_slack", "prey_slack"], "{kind}");
+        }
+        // Every built-in starts at the eat rule.
+        for p in presets() {
+            let s = preset(&p).unwrap();
+            if s.kind != "random" {
+                assert_eq!(s.genome.len(), genes(&s.kind).unwrap().len(), "{p}");
+                assert_eq!(&s.genome[s.genome.len() - 2..], &[0.0, 0.0], "{p}");
+            }
+        }
     }
 }

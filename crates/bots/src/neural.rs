@@ -56,14 +56,17 @@ pub const NI: usize = INPUTS.len();
 pub const NH: usize = 6;
 pub const NO: usize = OUTPUTS.len();
 /// Layout like neural: W1 (NH x NI), b1 (NH), W2 (NO x NH), b2 (NO).
-pub const N_GENES: usize = NH * NI + NH + NO * NH + NO;
+pub const N_WEIGHTS: usize = NH * NI + NH + NO * NH + NO;
+/// The weights, then the slacks ([`crate::genome::slack_genes`]).
+pub const N_GENES: usize = N_WEIGHTS + 2;
+pub const SLACK: usize = N_WEIGHTS;
 pub const B1: usize = NH * NI;
 pub const W2: usize = B1 + NH;
 pub const B2: usize = W2 + NO * NH;
 
 pub fn genes() -> Vec<Gene> {
     let d = default_genome();
-    (0..N_GENES)
+    let mut g: Vec<Gene> = (0..N_WEIGHTS)
         .map(|i| {
             let name = if i < B1 {
                 format!("{} > h{}", INPUTS[i % NI], i / NI + 1)
@@ -76,7 +79,9 @@ pub fn genes() -> Vec<Gene> {
             };
             Gene::new(&name, d[i], -4.0, 4.0)
         })
-        .collect()
+        .collect();
+    g.extend(crate::genome::slack_genes());
+    g
 }
 
 pub fn default_genome() -> Vec<f32> {
@@ -119,7 +124,8 @@ impl NeuralBot {
         let mut g = genome.to_vec();
         g.resize(N_GENES, 0.0);
         let live = (0..NH).filter(|&h| (0..NO).any(|o| g[W2 + o * NH + h] != 0.0)).collect();
-        NeuralBot { g, per: Perception::steering(), x: [0.0; NI], h: [0.0; NH], y: [0.0; NO], live, stats: None, arrows: [V2::ZERO; ARROWS.len()], dir: V2::ZERO }
+        let per = Perception::steering().with_slack(g[SLACK], g[SLACK + 1]);
+        NeuralBot { g, per, x: [0.0; NI], h: [0.0; NH], y: [0.0; NO], live, stats: None, arrows: [V2::ZERO; ARROWS.len()], dir: V2::ZERO }
     }
 
     pub fn with_stats(mut self, sink: crate::units::Sink) -> Self {
@@ -170,9 +176,9 @@ const REACH_FALLOFF: f32 = 600.0;
 ///   can eat, measured against my split jump. The best one (reach x size).
 /// * prey size: that prey as a share of what a split half can eat.
 /// * cells: my cell count / the most cells allowed.
-pub(crate) fn decision(o: &Observation, s: &crate::senses::Senses, seen: &[crate::senses::Seen]) -> [f32; 6] {
+/// `ratio`, `pratio`: threat and prey ratios (see [`Perception::threat_ratio`]).
+pub(crate) fn decision(o: &Observation, s: &crate::senses::Senses, seen: &[crate::senses::Seen], ratio: f32, pratio: f32) -> [f32; 6] {
     let cfg = o.cfg();
-    let ratio = cfg.eat_ratio;
     let (bp, _, bm) = s.big;
     let reach_of = |gap: f32| (1.0 - gap / REACH_FALLOFF).clamp(0.0, 1.0);
     let my_reach = split_reach(cfg, bm);
@@ -194,10 +200,10 @@ pub(crate) fn decision(o: &Observation, s: &crate::senses::Senses, seen: &[crate
                     threat_mass = b.mass;
                 }
             }
-        } else if can_split && bm * 0.5 >= ratio * b.mass {
+        } else if can_split && bm * 0.5 >= pratio * b.mass {
             // Prey for a split half of my biggest cell.
             let t = reach_of((b.pos - bp).len() - my_reach);
-            let size = (b.mass / (bm * 0.5 / ratio)).min(1.0);
+            let size = (b.mass / (bm * 0.5 / pratio)).min(1.0);
             if t * size > best {
                 best = t * size;
                 prey = t;
@@ -234,8 +240,9 @@ impl Agent for NeuralBot {
         let arrows = [food, danger, prey, squash(s.virus * 2.0), wall, s.hide, sidestep(danger, food + prey + wall)];
         let unit = |v: V2| v.norm_or(V2::ZERO);
         let dot = |a: V2, b: V2| unit(a).x * unit(b).x + unit(a).y * unit(b).y;
-        let d = decision(o, &s, &self.per.seen);
-        let target = crate::senses::split_target(o, &s, &self.per.seen);
+        let (tr, pr) = (self.per.threat_ratio(o), self.per.prey_ratio(o));
+        let d = decision(o, &s, &self.per.seen, tr, pr);
+        let target = crate::senses::split_target(o, &s, &self.per.seen, pr);
         let size = ((s.mass.max(1.0)).log10() - 1.0) / 3.0;
         self.x = [
             arrows[0].len(),

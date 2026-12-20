@@ -91,6 +91,15 @@ becomes that built-in: `radar` now runs the tuned genome. The hand-made original
 both are in the default mix (the radar share split between them) and have their own chip in the custom game,
 like hunter, farmer and coward for the field algorithm.
 
+**Slack genes** (`threat_slack`, `prey_slack`, last in every gene list but `random`'s): margins on the eat rule.
+A cell counts as a threat from `1.25 × (1 − threat_slack)` times my cell's mass, and as prey only up to
+`1 / (1.25 × (1 + prey_slack))` of my biggest cell: cells grow and shrink while a bot closes in, and 25–60% of
+deaths are to an eater just past 1.25×. Both start at 0 (exactly the rule, so every built-in plays as before;
+older genomes, share links and saved runs get them at 0) and are trained like any gene. Measured (32 games,
+10 bots per variant against the unchanged bot): neural gains with `prey_slack = 0.25` (1.20 vs 1.02) and
+`threat_slack = 0.2` (1.14), radar-base with `prey_slack = 0.25` (1.18 vs 1.08), hunter and tracker with
+`threat_slack = 0.2` (+0.1, noisy); farmer, coward and the tuned radar change within noise.
+
 **Prey** is judged per cell, so the pieces of a player who hit a virus (or split) are each edible prey. The field
 bots value the best prey by the edible mass of its whole cluster (a popped player's 16 pieces count together), not
 just the one cell. Radar still uses the strongest single prey per direction: summing them cost the tuned radar ~10%

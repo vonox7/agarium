@@ -1,10 +1,17 @@
-use crate::genome::{Gene, gene};
+use crate::genome::{Gene, gene, slack_genes};
 use crate::senses::{Perception, Senses};
 use sim::{Action, Agent, Observation, Rng, V2};
 use std::fmt::Write;
 
-/// Gene layout of the potential-field bot.
+/// Gene layout of the potential-field bot: its own genes, then the slacks.
 pub fn genes() -> Vec<Gene> {
+    let mut g = own_genes();
+    g.extend(slack_genes());
+    g
+}
+
+/// The field bot's genes without the slacks (the tracker adds its own after these).
+fn own_genes() -> Vec<Gene> {
     vec![
         Gene::new("food", 1.0, 0.0, 5.0),
         Gene::new("prey", 1.0, 0.0, 8.0),
@@ -20,14 +27,17 @@ pub fn genes() -> Vec<Gene> {
     ]
 }
 
-/// Gene layout of the tracker: the field bot's genes plus two that use
-/// motion (see [`Perception::tracking`]). With both at 0 it plays exactly
-/// like the field bot with the same genes.
+/// Field genes before the slacks.
+pub const OWN: usize = 11;
+/// Gene layout of the tracker: the field bot's own genes, three that use
+/// motion (see [`Perception::tracking`]), then the slacks. With the motion
+/// genes at 0 it plays exactly like the field bot with the same genes.
 pub fn tracker_genes() -> Vec<Gene> {
-    let mut g = genes();
+    let mut g = own_genes();
     g.push(Gene::new("threat_ahead", 0.25, 0.0, 2.0));
     g.push(Gene::new("prey_ahead", 0.5, 0.0, 2.0));
     g.push(Gene::new("approach", 1.0, 0.0, 4.0));
+    g.extend(slack_genes());
     g
 }
 
@@ -43,12 +53,14 @@ pub struct FieldBot {
 
 impl FieldBot {
     pub fn new(genome: &[f32], seed: u64) -> Self {
-        FieldBot { per: Perception::new(), g: genome.to_vec(), rng: Rng::new(seed), wander: V2::ZERO, last: None }
+        let per = Perception::new().with_slack(gene(genome, OWN), gene(genome, OWN + 1));
+        FieldBot { per, g: genome.to_vec(), rng: Rng::new(seed), wander: V2::ZERO, last: None }
     }
 
     /// The tracker: a field bot that sees how cells move ([`tracker_genes`]).
     pub fn tracker(genome: &[f32], seed: u64) -> Self {
-        FieldBot { per: Perception::tracking(gene(genome, 11), gene(genome, 12), gene(genome, 13)), ..FieldBot::new(genome, seed) }
+        let per = Perception::tracking(gene(genome, OWN), gene(genome, OWN + 1), gene(genome, OWN + 2)).with_slack(gene(genome, OWN + 3), gene(genome, OWN + 4));
+        FieldBot { per, ..FieldBot::new(genome, seed) }
     }
 }
 

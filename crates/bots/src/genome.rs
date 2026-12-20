@@ -98,6 +98,16 @@ fn names(g: &[Gene]) -> String {
     g.iter().map(|g| g.name.as_str()).collect::<Vec<_>>().join(", ")
 }
 
+/// The two margins every perceiving bot has, last in its gene list. Both 0 =
+/// exactly the eat rule. A cell counts as a threat from
+/// `eat_ratio * (1 - threat_slack)` times my cell's mass (it may grow, or I
+/// shrink, before it reaches me), and as prey only up to
+/// `1 / (eat_ratio * (1 + prey_slack))` of my biggest cell (it may grow, and
+/// it must be eaten whole).
+pub fn slack_genes() -> [Gene; 2] {
+    [Gene::new("threat_slack", 0.0, 0.0, 0.3), Gene::new("prey_slack", 0.0, 0.0, 0.5)]
+}
+
 #[inline]
 pub fn gene(genome: &[f32], i: usize) -> f32 {
     genome.get(i).copied().unwrap_or(0.0)

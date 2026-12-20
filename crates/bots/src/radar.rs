@@ -43,7 +43,10 @@ pub const NH: usize = 6;
 pub const NA: usize = GLOBALS.len() + 3;
 pub const HEADS: [&str; 1] = ["split"];
 /// Layout: W1 (NH x NF), b1 (NH), W2 (NH: hidden -> score), then per head NA weights + bias.
-pub const N_GENES: usize = NH * NF + NH + NH + HEADS.len() * (NA + 1);
+pub const N_WEIGHTS: usize = NH * NF + NH + NH + HEADS.len() * (NA + 1);
+/// The weights, then the slacks ([`crate::genome::slack_genes`]).
+pub const N_GENES: usize = N_WEIGHTS + 2;
+pub const SLACK: usize = N_WEIGHTS;
 pub const B1: usize = NH * NF;
 pub const W2: usize = B1 + NH;
 pub const HEAD: usize = W2 + NH;
@@ -80,7 +83,7 @@ pub fn genes() -> Vec<Gene> {
     let d = default_genome();
     let f = feature_names();
     let a = head_input_names();
-    (0..N_GENES)
+    let mut g: Vec<Gene> = (0..N_WEIGHTS)
         .map(|i| {
             let name = if i < B1 {
                 format!("{} > h{}", f[i % NF], i / NF + 1)
@@ -94,7 +97,9 @@ pub fn genes() -> Vec<Gene> {
             };
             Gene::new(&name, d[i], -4.0, 4.0)
         })
-        .collect()
+        .collect();
+    g.extend(crate::genome::slack_genes());
+    g
 }
 
 /// Hand-wired start: hidden 1 likes food and prey ahead, dislikes threats and
@@ -149,7 +154,8 @@ impl RadarBot {
     pub fn new(genome: &[f32]) -> Self {
         let mut g = genome.to_vec();
         g.resize(N_GENES, 0.0);
-        RadarBot { g, per: Perception::radar(), x: [0.0; NI], h: [[0.0; NH]; SECTORS], score: [0.0; SECTORS], p: [0.0; SECTORS], dir: V2::ZERO, y: [0.0; HEADS.len()], shot: 0.0, mine: Vec::new(), live: Vec::new(), stats: None }
+        let per = Perception::radar().with_slack(g[SLACK], g[SLACK + 1]);
+        RadarBot { g, per, x: [0.0; NI], h: [[0.0; NH]; SECTORS], score: [0.0; SECTORS], p: [0.0; SECTORS], dir: V2::ZERO, y: [0.0; HEADS.len()], shot: 0.0, mine: Vec::new(), live: Vec::new(), stats: None }
             .with_live()
     }
 
@@ -260,8 +266,9 @@ impl Agent for RadarBot {
         // How far my cells (their edges) reach from my center.
         let spread = mine.iter().fold(0.0f32, |a, &(p, r, _)| a.max((p - c).len() + r));
         // The worst threat to any of my cells it can eat, measured from that cell.
+        let (tr, pr) = (self.per.threat_ratio(o), self.per.prey_ratio(o));
         let threat_of = |pos: V2, mass: f32, radius: f32| -> Option<f32> {
-            if mass < cfg.eat_ratio * small {
+            if mass < tr * small {
                 return None;
             }
             let jump = split_reach(cfg, mass);
@@ -272,10 +279,10 @@ impl Agent for RadarBot {
             }
             let mut worst: Option<f32> = None;
             for &(p, r, m) in mine {
-                if mass < cfg.eat_ratio * m {
+                if mass < tr * m {
                     continue;
                 }
-                let reach = if mass * 0.5 >= cfg.eat_ratio * m { jump } else { radius };
+                let reach = if mass * 0.5 >= tr * m { jump } else { radius };
                 let range = reach + r + 400.0;
                 let d2 = (pos - p).len2();
                 if d2 < range * range {
@@ -292,7 +299,7 @@ impl Agent for RadarBot {
                     if let Some(t) = threat_of(b.pos, b.mass, b.radius) {
                         put_max(&mut x, d, 1, t);
                     }
-                    if big.2 >= cfg.eat_ratio * b.mass {
+                    if big.2 >= pr * b.mass {
                         // Measured from my biggest cell, the one that can eat it.
                         let v = (b.mass / big.2 * 4.0).min(1.0) * (1.0 - (b.pos - big.0).len() / view).max(0.0);
                         put_max(&mut x, d, 2, v);
@@ -334,7 +341,7 @@ impl Agent for RadarBot {
         x[gi + 1] = s.n_cells as f32 / cfg.max_cells as f32;
         x[gi + 2] = o.my_merge_progress();
         self.x = x;
-        let target = crate::senses::split_target(o, &s, &self.per.seen);
+        let target = crate::senses::split_target(o, &s, &self.per.seen, pr);
         self.shot = target.is_some() as u8 as f32;
         self.decide();
         // The blend can cancel out (equal pulls from opposite sides): then

@@ -46,6 +46,8 @@ pub fn of_genes(kind: &str) -> Vec<Option<usize>> {
         v.extend((0..nh).map(Some));
         v.extend((0..no * nh).map(|i| Some(i % nh)));
         v.extend((0..no).map(|_| None));
+        // The slacks (last) belong to no unit: always trained.
+        v.extend([None, None]);
         return v;
     }
     match kind {

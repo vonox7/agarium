@@ -127,6 +127,9 @@ pub struct Perception {
     threat_ahead: f32,
     prey_ahead: f32,
     approach: f32,
+    /// See [`crate::genome::slack_genes`].
+    threat_slack: f32,
+    prey_slack: f32,
 }
 
 /// Which senses a bot reads; the rest are not computed (they stay zero).
@@ -164,6 +167,23 @@ impl Perception {
         Perception { threat_ahead, prey_ahead, approach, ..Perception::with(Need { steering: true, prey: true, sectors: false, motion: true }) }
     }
 
+    /// With margins on the eat rule ([`crate::genome::slack_genes`]).
+    pub fn with_slack(mut self, threat_slack: f32, prey_slack: f32) -> Self {
+        self.threat_slack = threat_slack;
+        self.prey_slack = prey_slack;
+        self
+    }
+
+    /// A cell of this mass times mine (or more) is a threat.
+    pub fn threat_ratio(&self, o: &Observation) -> f32 {
+        o.cfg().eat_ratio * (1.0 - self.threat_slack)
+    }
+
+    /// I need this many times a cell's mass to count it as prey.
+    pub fn prey_ratio(&self, o: &Observation) -> f32 {
+        o.cfg().eat_ratio * (1.0 + self.prey_slack)
+    }
+
     /// The steering vectors, without the prey cluster search.
     pub fn steering() -> Self {
         Perception::with(Need { steering: true, prey: false, sectors: false, motion: false })
@@ -177,7 +197,9 @@ impl Perception {
 
     pub fn sense(&mut self, o: &Observation, threat_margin: f32, wall_margin: f32) -> Senses {
         let cfg = o.cfg();
-        let (ratio, vratio) = (cfg.eat_ratio, cfg.virus_eat_ratio);
+        let vratio = cfg.virus_eat_ratio;
+        // Threats and prey with their margins; ejected mass by the rule itself.
+        let (ratio, pratio, eratio) = (self.threat_ratio(o), self.prey_ratio(o), cfg.eat_ratio);
         self.cells.clear();
         self.cells.extend(o.my_cells().map(|b| (b.pos, b.radius, b.mass)));
         self.seen.clear();
@@ -298,7 +320,7 @@ impl Perception {
                             s.danger += v;
                         }
                         s.threatened = true;
-                    } else if big.2 >= ratio * b.mass {
+                    } else if big.2 >= pratio * b.mass {
                         let pos = b.pos + vel * prey_ahead;
                         let to = pos - center;
                         let dc = to.len().max(1.0);
@@ -310,7 +332,7 @@ impl Perception {
                     }
                 }
                 Kind::Ejected => {
-                    if big.2 >= ratio * b.mass {
+                    if big.2 >= eratio * b.mass {
                         food += to * (b.mass * 0.5 / (dc * dc));
                         food_n += 3.0;
                     }
@@ -351,7 +373,7 @@ impl Perception {
             s.prey_pos = Some(pos);
             s.prey_ratio = mass / big.2;
             s.prey = (pos - center).norm_or(V2::ZERO) * (cluster / big.2 * 4.0).min(1.0);
-            s.split_shot = big.2 * 0.5 >= ratio * mass && dist < split_reach(cfg, big.2) * 0.85 && dist > big.1 * 0.5;
+            s.split_shot = big.2 * 0.5 >= pratio * mass && dist < split_reach(cfg, big.2) * 0.85 && dist > big.1 * 0.5;
         }
         if s.threatened && s.smallest_mass * vratio < cfg.virus_mass {
             if let Some((d, pos)) = nearest_virus {
@@ -379,7 +401,8 @@ impl Perception {
 /// field bot's cluster search): the biggest cell that a split half of my
 /// biggest cell can eat, within 85% of its jump and beyond half its radius,
 /// measured from that cell. None when there is none or I cannot split.
-pub fn split_target(o: &Observation, s: &Senses, seen: &[Seen]) -> Option<V2> {
+/// `prey_ratio`: see [`Perception::prey_ratio`].
+pub fn split_target(o: &Observation, s: &Senses, seen: &[Seen], prey_ratio: f32) -> Option<V2> {
     let cfg = o.cfg();
     let (bp, br, bm) = s.big;
     if s.n_cells == 0 || bm < cfg.min_split_mass || s.n_cells >= cfg.max_cells as usize {
@@ -389,7 +412,7 @@ pub fn split_target(o: &Observation, s: &Senses, seen: &[Seen]) -> Option<V2> {
     let near2 = (br * 0.5).powi(2);
     let mut best: Option<(f32, V2)> = None;
     for b in seen {
-        if b.kind != Kind::Cell || bm * 0.5 < cfg.eat_ratio * b.mass {
+        if b.kind != Kind::Cell || bm * 0.5 < prey_ratio * b.mass {
             continue;
         }
         let d2 = (b.pos - bp).len2();

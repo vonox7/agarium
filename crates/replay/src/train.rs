@@ -922,6 +922,24 @@ impl Trainer {
             tr.active = bots::units::initial(&tr.s.base.kind, &tr.unscale(&tr.theta));
         }
         let n = tr.genes.len();
+        // Runs saved before the slack genes (last, 0 = the eat rule, scaled 0):
+        // they join at 0 with no momentum, so the run continues as it was.
+        let pad = |v: &mut Vec<f32>| {
+            if v.len() + 2 == n {
+                v.extend([0.0, 0.0]);
+            }
+        };
+        for v in [&mut tr.theta, &mut tr.m, &mut tr.v] {
+            pad(v);
+        }
+        for h in &mut tr.history {
+            pad(&mut h.theta);
+        }
+        let kind = tr.s.base.kind.clone();
+        tr.s.base.genome = bots::upgrade_genome(&kind, std::mem::take(&mut tr.s.base.genome));
+        if let Some(r) = tr.reference.as_mut() {
+            r.genome = bots::upgrade_genome(&r.kind, std::mem::take(&mut r.genome));
+        }
         if tr.active.len() != bots::units::count(&tr.s.base.kind) || tr.theta.len() != n || tr.m.len() != n || tr.v.len() != n || tr.history.len() != tr.generation as usize {
             return Err("saved run is incomplete".into());
         }
