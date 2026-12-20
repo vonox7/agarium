@@ -88,6 +88,10 @@ impl Spec {
             }
             spec.genome = l;
         }
+        // Genes since fixed or removed from Pursuit: older files still load.
+        if kind == "pursuit" {
+            pairs.retain(|p| !crate::pursuit::REMOVED.contains(&p.split_once('=').map_or("", |(k, _)| k)));
+        }
         spec = spec.with_overrides(&pairs.join(","))?;
         spec.label = label.unwrap_or(kind);
         Ok(spec)

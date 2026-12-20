@@ -6,10 +6,10 @@
 //! slower one). The worst case is assumed: every threat comes straight for
 //! the point, and one that can split reaches its split distance at once.
 //!
-//! Each think it tries points along 16 headings at 2 travel times, plus
-//! up to six prey targets, keeps the ones it reaches with a time lead over every
-//! threat (checked along the way, not only at the end), and takes the one
-//! with the most food and prey per second of travel. With no safe point it
+//! Each think it tries points along 16 headings at 2 travel times (and
+//! viruses, when popping on them is safe), keeps the ones it reaches with a
+//! time lead over every threat (checked along the way, not only at the end),
+//! and takes the one with the most food per second of travel. With no safe point it
 //! goes where its lead is largest. No steering vectors, no velocities.
 
 use crate::genome::{Gene, gene};
@@ -18,41 +18,45 @@ use sim::{Action, Agent, Observation, V2};
 use std::fmt::Write;
 
 pub fn genes() -> Vec<Gene> {
-    let mut g = vec![
+    vec![
         // Seconds of lead over every threat a point needs to count as safe.
         Gene::new("margin", 0.0, 0.0, 3.0),
-        // Score lost per second of missing lead.
-        Gene::new("danger", 65.0, 0.0, 200.0),
-        // Weight of edible mass against pellet mass.
-        Gene::new("prey", 0.0, 0.0, 6.0),
         // Seconds added to every travel time (prefers bigger, farther meals when larger).
         Gene::new("patience", 0.06, 0.005, 3.0),
-        // Seconds of travel of the farthest heading points.
-        Gene::new("horizon", 0.8, 0.3, 5.0),
-        // Score per second of lead above the margin (keeps a distance).
-        Gene::new("comfort", 3.0, 0.0, 20.0),
-        Gene::new("split_kill", 1.0, 0.0, 1.0),
-        Gene::new("split_max_cells", 4.0, 1.0, 16.0),
-        // Weight of a virus's mass when it is safe to pop on it (0 = never).
-        Gene::new("virus_food", 1.0, 0.0, 4.0),
-        // Popping is safe when nothing in view could eat this share of my mass
-        // (>= 1/1.25: always; the race decides, popping only risks pieces).
-        Gene::new("virus_piece", 10.0, 0.02, 10.0),
-        // Bonus share of value for keeping the heading (half for a neighbour):
-        // without it, food on two sides makes the bot shuttle between them.
-        Gene::new("commit", 0.0, 0.0, 2.0),
-        // Food per direction: 0 = all the food that way (summed), 1 = only
-        // the best single target that way.
-        Gene::new("greedy", 0.0, 0.0, 1.0),
-        // Smallest split target, as a share of my biggest cell.
-        Gene::new("split_min_prey", 0.3, 0.0, 0.45),
-    ];
-    // Starting margins from mixed games.
-    let mut s = crate::genome::slack_genes();
-    s[0].default = 0.13;
-    s[1].default = 0.3;
-    g.extend(s);
-    g
+    ]
+}
+
+// Fixed settings. Each was a gene; a one-at-a-time sweep (es_sweep, 120
+// games per point) found every value within the ranges noted below plays
+// the same within noise, so they are no longer trained.
+/// Score lost per second of missing lead (40..200 all alike; 0 is far worse).
+const DANGER: f32 = 65.0;
+/// Seconds of travel of the farthest heading points (0.3..1.2 alike).
+const HORIZON: f32 = 0.8;
+/// Score per second of lead above the margin, keeps a distance (0..8 alike).
+const COMFORT: f32 = 3.0;
+/// Split onto prey only with at most this many cells (1..16 within ~7%).
+const SPLIT_MAX_CELLS: f32 = 4.0;
+/// Smallest split target, as a share of my biggest cell (0.18..0.45 alike).
+const SPLIT_MIN_PREY: f32 = 0.3;
+/// Weight of a virus's mass when it is safe to pop on it (0.8..4 alike; 0 is far worse).
+const VIRUS_FOOD: f32 = 1.0;
+/// Popping is safe when nothing in view could eat this share of my mass (2..10 alike).
+const VIRUS_PIECE: f32 = 10.0;
+/// Margins of the threat and prey rules (see [`crate::genome::slack_genes`]; flat over their ranges).
+const THREAT_SLACK: f32 = 0.13;
+const PREY_SLACK: f32 = 0.3;
+// Removed outright, as their best value (0) switched them off: chasing
+// other players' cells ("prey"), a bonus for keeping the heading
+// ("commit"), counting only the best food per direction ("greedy"); and
+// the switch for splitting onto prey ("split_kill", best on).
+/// Genes of earlier Pursuit genomes that are now fixed or gone.
+pub const REMOVED: &[&str] = &[
+    "danger", "prey", "horizon", "comfort", "split_kill", "split_max_cells", "virus_food", "virus_piece", "commit", "greedy", "split_min_prey", "threat_slack", "prey_slack",
+];
+/// Old genome lists (15 genes): margin and patience were genes 0 and 3.
+pub fn upgrade(g: Vec<f32>) -> Vec<f32> {
+    if g.len() == 15 { vec![g[0], g[3]] } else { g }
 }
 
 const HEADINGS: usize = 16;
@@ -144,13 +148,12 @@ impl PursuitBot {
 
 impl Agent for PursuitBot {
     fn think(&mut self, o: &Observation) -> Action {
-        if !self.scan.read(o, gene(&self.g, 13), gene(&self.g, 14)) {
+        if !self.scan.read(o, THREAT_SLACK, PREY_SLACK) {
             return Action::toward(o.my_center());
         }
         let g = &self.g;
-        let (margin, danger, w_prey, patience, horizon, comfort) =
-            (gene(g, 0), gene(g, 1), gene(g, 2), gene(g, 3), gene(g, 4), gene(g, 5));
-        let commit = gene(g, 10);
+        let (margin, patience) = (gene(g, 0), gene(g, 1));
+        let (danger, horizon, comfort) = (DANGER, HORIZON, COMFORT);
         let s = &self.scan;
         let cfg = o.cfg();
         let c = s.center;
@@ -159,12 +162,12 @@ impl Agent for PursuitBot {
         threats.clear();
         threats.extend(s.cells.iter().filter(|t| t.threat && t.share >= 0.02).copied());
         let can_hide = s.small * cfg.virus_eat_ratio < cfg.virus_mass;
-        let feast = gene(g, 8) > 0.0 && s.virus_feast(o, gene(g, 9));
+        let feast = s.virus_feast(o, VIRUS_PIECE);
         let pops = s.pops_on(o, cfg.virus_mass) && !feast;
 
         // Split onto prey when the landing spot is safe for the half.
-        if gene(g, 6) > 0.5 && (s.mine.len() as f32) <= gene(g, 7) && !threats.iter().any(|t| (t.pos - c).len() < t.reach + br * 2.0) {
-            if let Some(p) = s.split_target(o, gene(g, 12)) {
+        if (s.mine.len() as f32) <= SPLIT_MAX_CELLS && !threats.iter().any(|t| (t.pos - c).len() < t.reach + br * 2.0) {
+            if let Some(p) = s.split_target(o, SPLIT_MIN_PREY) {
                 let half_r = br * std::f32::consts::FRAC_1_SQRT_2;
                 // Anyone who could eat the half must be too far from where it lands.
                 let safe = s.cells.iter().filter(|t| t.mass >= cfg.eat_ratio * bm * 0.5 && t.owner != p.owner).all(|t| {
@@ -188,7 +191,6 @@ impl Agent for PursuitBot {
         // bins (a few dozen units of movement barely change them).
         let fresh = s.fresh || self.bins.is_none();
         let mut bins = if fresh { [0.0f32; HEADINGS] } else { self.bins.unwrap_or([0.0; HEADINGS]) };
-        let mut tops = [0.0f32; HEADINGS];
         let pm = cfg.pellet_mass;
         let dirs = &self.dirs;
         let mut add = |p: V2, mass: f32, eat: f32| {
@@ -196,7 +198,6 @@ impl Agent for PursuitBot {
             let v = mass / ((d.len() - br).max(0.0) / s.speed + eat + patience);
             let k = sector16(dirs, d);
             bins[k] += v;
-            tops[k] = tops[k].max(v);
         };
         if fresh {
             for &(p, n) in &s.lumps {
@@ -206,10 +207,6 @@ impl Agent for PursuitBot {
                 if bm >= cfg.eat_ratio * m {
                     add(p, m, 0.0);
                 }
-            }
-            let greedy = gene(g, 11);
-            for (b, t) in bins.iter_mut().zip(&tops) {
-                *b = *b * (1.0 - greedy) + *t * greedy;
             }
         }
         let bins_now = bins;
@@ -246,12 +243,7 @@ impl Agent for PursuitBot {
             // The race only lowers a score: skip it when even a safe spot
             // could not beat the best so far.
             let gain = if h.is_some() { value } else { value / (t + patience) };
-            let keep = match h.map(|h| (h + HEADINGS - self.last) % HEADINGS) {
-                Some(0) => 1.0 + commit,
-                Some(1) | Some(15) => 1.0 + commit * 0.5,
-                _ => 1.0,
-            };
-            if gain * keep + comfort * 2.0 <= best.0 {
+            if gain + comfort * 2.0 <= best.0 {
                 return;
             }
             let (lead, mut risk, mut at_risk) = self.race(o, to, &threats, can_hide, margin);
@@ -273,7 +265,7 @@ impl Agent for PursuitBot {
                 risk += 1.0 - wall.max(0.0) / (br * 2.0);
             }
             // Safety first: food counts only for the share of me that is safe.
-            let score = gain * keep * (1.0 - 0.9 * at_risk) - danger * risk + if risk == 0.0 { comfort * (lead - margin).min(2.0) } else { 0.0 };
+            let score = gain * (1.0 - 0.9 * at_risk) - danger * risk + if risk == 0.0 { comfort * (lead - margin).min(2.0) } else { 0.0 };
             if score > best.0 {
                 best = (score, to, lead, value);
                 target = kind;
@@ -289,29 +281,9 @@ impl Agent for PursuitBot {
                 judge(c + self.dirs[h] * (s.speed * horizon * k + br * 0.5), food[h], Some(h), "food");
             }
         }
-        // Prey: the 6 best by mass per second to get there (each one costs a race check).
-        if w_prey > 0.0 {
-            let mut prey: [(f32, V2); 6] = [(0.0, V2::ZERO); 6];
-            for p in s.cells.iter().filter(|p| p.edible && p.mass >= bm * 0.02) {
-                // Faster prey gets away unless it is close.
-                let dist = (p.pos - c).len() - br;
-                // (speed ratio squared ~ radius ratio: speed goes with radius^-0.45)
-                let catch = if dist < br { 1.0 } else { (p.radius / br).min(1.0) };
-                let v = w_prey * p.mass * catch;
-                let rate = v / (dist.max(0.0) / s.speed + patience);
-                let worst = (0..prey.len()).min_by(|&a, &b| prey[a].0.total_cmp(&prey[b].0)).unwrap();
-                if rate > prey[worst].0 {
-                    prey[worst] = (rate, p.pos);
-                }
-            }
-            for &(rate, pos) in prey.iter().filter(|p| p.0 > 0.0) {
-                let t = (pos - c).len() / s.speed;
-                judge(pos, rate * (t + patience), None, "prey");
-            }
-        }
         if feast {
             for v in &s.viruses {
-                judge(v.0, gene(g, 8) * v.2, None, "virus");
+                judge(v.0, VIRUS_FOOD * v.2, None, "virus");
             }
         }
         self.last = best_h;

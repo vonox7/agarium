@@ -165,6 +165,8 @@ pub fn upgrade_genome(kind: &str, g: Vec<f32>) -> Vec<f32> {
         }
         "field" => slacks(g, field::genes().len()),
         "tracker" => slacks(g, field::tracker_genes().len()),
+        // Pursuit kept only margin and patience (see pursuit::REMOVED).
+        "pursuit" => pursuit::upgrade(g),
         // Their last gene was removed (eject_prob).
         "random" => {
             let n = genes(kind).map_or(g.len(), |v| v.len());
@@ -257,7 +259,7 @@ pub fn make_agent(spec: &Spec, seed: u64) -> Option<Box<dyn Agent>> {
         "tracker" => Box::new(FieldBot::tracker(&spec.genome, seed)),
         "neural" => Box::new(NeuralBot::new(&upgrade_genome("neural", spec.genome.clone()))),
         "radar" => Box::new(RadarBot::new(&upgrade_genome("radar", spec.genome.clone()))),
-        "pursuit" => Box::new(pursuit::PursuitBot::new(&spec.genome)),
+        "pursuit" => Box::new(pursuit::PursuitBot::new(&upgrade_genome("pursuit", spec.genome.clone()))),
         "random" => Box::new(RandomBot::new(&spec.genome, seed)),
         _ => return None,
     })
@@ -443,6 +445,17 @@ mod upgrade_tests {
         assert_eq!(list("random", 4).unwrap().genome.len(), 3);
     }
 
+    /// Pursuit genomes from before it kept only margin and patience still load.
+    #[test]
+    fn old_pursuit_genomes_load() {
+        let list: Vec<f32> = (0..15).map(|i| i as f32 * 0.01).collect();
+        let s = Spec::from_text(&format!("kind = pursuit\ngenes = {}\n", list.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(" "))).unwrap();
+        assert_eq!(s.genome, vec![0.0, 0.03]);
+        let s = Spec::from_text("kind = pursuit\nmargin = 0.5\ndanger = 80\npatience = 0.2\ngreedy = 0\nprey_slack = 0.3\n").unwrap();
+        assert_eq!(s.genome, vec![0.5, 0.2]);
+        assert_eq!(preset("pursuit").unwrap().genome, vec![0.0, 0.06]);
+    }
+
     /// Genomes from before the slack genes get both at 0 (the eat rule
     /// itself), everything else unchanged.
     #[test]
@@ -463,13 +476,12 @@ mod upgrade_tests {
             let names: Vec<String> = genes(kind).unwrap()[old..].iter().map(|g| g.name.clone()).collect();
             assert_eq!(names, ["threat_slack", "prey_slack"], "{kind}");
         }
-        // Pursuit uses tuned margins even in its hand-made preset.
+        // Pursuit has fixed margins instead of the slack genes.
         for p in presets() {
             let s = preset(&p).unwrap();
-            if s.kind != "random" && !is_tuned(&p) {
+            if s.kind != "random" && s.kind != "pursuit" && !is_tuned(&p) {
                 assert_eq!(s.genome.len(), genes(&s.kind).unwrap().len(), "{p}");
-                let margins = if s.kind == "pursuit" { [0.13, 0.3] } else { [0.0, 0.0] };
-                assert_eq!(&s.genome[s.genome.len() - 2..], &margins, "{p}");
+                assert_eq!(&s.genome[s.genome.len() - 2..], &[0.0, 0.0], "{p}");
             }
         }
     }

@@ -20,8 +20,6 @@ pub struct Cell {
     /// Distance from its center within which it can eat me now: its radius,
     /// or its split reach when half of it could still eat my nearest cell.
     pub reach: f32,
-    /// My biggest cell can eat it.
-    pub edible: bool,
 }
 
 #[derive(Default)]
@@ -99,7 +97,7 @@ impl Scan {
         }
         let width: f32 = self.mine.iter().map(|c| c.1).sum::<f32>().min(self.big.1 * 3.0);
         self.eat_rate = (Self::density(o) * 2.0 * width * self.speed).max(1e-6);
-        let (big, small) = (self.big, self.small);
+        let small = self.small;
         let (masses, sums) = (&self.masses, &self.sums);
         let total = acc.max(1.0);
         let (cells, viruses, ejected) = (&mut self.cells, &mut self.viruses, &mut self.ejected);
@@ -122,7 +120,6 @@ impl Scan {
                         reach = b.radius + (cfg.split_dist_factor * b.radius * std::f32::consts::FRAC_1_SQRT_2).max(cfg.split_min_dist);
                     }
                 }
-                let edible = big.2 >= pr * b.mass;
                 cells.push(Cell {
                     pos: b.pos,
                     radius: b.radius,
@@ -133,7 +130,6 @@ impl Scan {
                     share,
                     gap: 0.0,
                     reach,
-                    edible,
                 });
             }
             Kind::Virus => viruses.push((b.pos, b.radius, b.mass)),

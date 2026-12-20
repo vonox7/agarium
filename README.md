@@ -82,7 +82,7 @@ Two separate ideas:
 | `field` | `hunter` (chases prey, splits onto it), `farmer` (eats food, avoids fights), `coward` (flees, hides under viruses) | weighted steering field: food, prey, threat, virus, wall, hide, split-kill |
 | `tracker` | `tracker` (the hunter's weights + motion) | the field bot plus **motion**: it remembers where the cells it saw were at its last think, so every cell in view has a velocity. Threats count where they are or where they will be in `threat_ahead` seconds, whichever is worse; prey is chased (and split at) where it will be in `prey_ahead` seconds; a threat pushes `1 + approach × closing` times as hard (closing: its speed toward me, -1..1). With all three at 0 it plays exactly like the hunter |
 | `neural` | tuned (`neural-base` for the original) | arrow-gain net: steers along seven arrows (food, danger, edible cells, viruses, walls, hide under a virus, sidestep across the danger toward open space), each times a gain from a tiny MLP 17 → 6 → 7 gains + split. Its inputs don't depend on direction (arrow lengths, how danger lines up with prey/food/walls, size, merge readiness, threat/prey in split reach and their size, raw danger, cells, split shot), so it behaves the same whichever way it faces. Splits go for the best prey in split reach (164 weights) |
-| `pursuit` | 15 genes | Checks 16 directions at two distances, comparing travel times against up to eight nearby threats. It weighs food and virus gains against the share of its mass at risk and can split onto valuable prey. |
+| `pursuit` | 2 genes | Checks 16 directions at two distances, comparing travel times against up to eight nearby threats. It weighs food and virus gains against the share of its mass at risk and can split onto valuable prey. |
 | `radar` | default weights | Egocentric radar (8 directions × {food, threat, prey, obstacle} + size, cells, merge ready); one shared net (15 → 6 → 1) scores each direction from what is ahead, beside and behind it, and the bot steers along the softmax blend; linear split unit (globals, most prey, most threat, split shot), splits go for the best prey in split reach (109 weights). Threats are judged against each of its cells; a cell its biggest cell can eat is prey even if it threatens a small piece |
 | `random` | default | baseline |
 
@@ -98,10 +98,10 @@ output that starts silent, like the split unit, so trained weights keep playing 
 becomes that built-in: `radar` now runs the tuned genome. The hand-made original keeps playing as `radar-base`;
 both are in the default mix and have their own checkbox in the custom game.
 
-**Slack genes** (`threat_slack`, `prey_slack`, last in every gene list but `random`'s): margins on the eat rule.
+**Slack genes** (`threat_slack`, `prey_slack`, last in every gene list but `random`'s and `pursuit`'s): margins on the eat rule.
 A cell counts as a threat from `1.25 × (1 − threat_slack)` times my cell's mass, and as prey only up to
 `1 / (1.25 × (1 + prey_slack))` of my biggest cell: cells grow and shrink while a bot closes in, and 25–60% of
-deaths are to an eater just past 1.25×. Pursuit starts at 0.13 and 0.30. Other hand-made strategies and older saves start at zero.
+deaths are to an eater just past 1.25×. Pursuit has them fixed at 0.13 and 0.30. Other hand-made strategies and older saves start at zero.
 The lab trains both margins like any gene. Measured (32 games,
 10 bots per variant against the unchanged bot): neural gains with `prey_slack = 0.25` (1.20 vs 1.02) and
 `threat_slack = 0.2` (1.14), radar-base with `prey_slack = 0.25` (1.18 vs 1.08), hunter and tracker with
