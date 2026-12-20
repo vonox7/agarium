@@ -16,6 +16,22 @@ canvas { display: block; }
 .hidden { display: none !important; }
 body.mode-play .replay-only, body.mode-replay .play-only { display: none !important; }
 
+/* HUD: a full-screen grid of zones over the game canvas. Panels flow inside
+   their zone, so they can't overlap whatever size they grow to.
+     left column  | (free)         | right column
+     bottom bar, centred across the whole width
+   The overlay itself lets the mouse through to the canvas; only panels catch it. */
+#hud { position: fixed; inset: 0; padding: 14px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr) auto; gap: 10px 14px; pointer-events: none; }
+#hud .panel, #hud canvas, #topbar > * { pointer-events: auto; }
+.zone { display: flex; flex-direction: column; gap: 10px; min-height: 0; min-width: 0; }
+#hudL { grid-area: 1 / 1; align-items: flex-start; }
+#hudR { grid-area: 1 / 3; align-items: flex-end; }
+#hudRBody { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
+/* Pause / winner / death messages stack in the middle, above the side panels. */
+#hudC { grid-area: 1 / 1 / 2 / 4; position: relative; z-index: 4; align-items: center; justify-content: center; padding-bottom: 12vh; gap: 12px; }
+@media (max-height: 620px) { #minimap { width: 140px; height: 140px; } }
+
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; backdrop-filter: blur(6px); }
 button, .button {
   font: inherit; font-size: 13px; color: var(--text); background: rgba(40, 54, 96, 0.85);
@@ -34,13 +50,13 @@ input[type=number], select {
   border-radius: 6px; padding: 5px 8px; width: 90px;
 }
 
-#statsbox { position: fixed; left: 14px; top: 14px; padding: 10px 14px; font-size: 14px; min-width: 170px; max-width: 260px; }
+#statsbox { position: relative; padding: 10px 14px; font-size: 14px; min-width: 170px; max-width: 260px; }
 #stats .big { font-size: 30px; line-height: 1.15; font-weight: 700; color: var(--accent2); font-variant-numeric: tabular-nums; }
 #stats .big.gone { color: #ff6b81; font-size: 22px; }
 #stats .dim { color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; }
 #stats .clock { position: absolute; right: 12px; top: 10px; font: 12px ui-monospace, monospace; color: var(--dim); }
 #stats .who { padding-right: 44px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#lb { position: fixed; right: 14px; top: 56px; padding: 10px 14px; width: 230px; font-size: 13px; }
+#lb { padding: 10px 14px; width: 230px; font-size: 13px; flex: 0 1 auto; min-height: 0; overflow-y: auto; }
 #lb h3 { margin: 0 0 6px; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); }
 #lbList .row { display: flex; align-items: center; gap: 0; margin: 0; padding: 1px 4px; border-radius: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 #lbList .rk { width: 26px; color: var(--dim); font-size: 11px; }
@@ -54,12 +70,12 @@ body.mode-replay #lbList .row, body.spectating #lbList .row { cursor: pointer; }
 body.mode-replay #lbList .row:hover, body.spectating #lbList .row:hover { background: rgba(120,150,255,.14); }
 #lb .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
 #perf { font: 11px ui-monospace, monospace; color: var(--dim); }
-#topbar { position: fixed; right: 14px; top: 14px; display: flex; gap: 6px; align-items: center; }
+#topbar { display: flex; gap: 6px; align-items: center; }
 .chk { font-size: 12px; color: var(--dim); margin-right: 6px; cursor: pointer; white-space: nowrap; display: inline-flex; align-items: center; gap: 5px; }
-#death { position: fixed; left: 50%; top: 42%; transform: translate(-50%, -50%); padding: 22px 30px 20px; text-align: center; z-index: 4; box-shadow: 0 12px 40px rgba(0,0,0,.5); }
+#death { order: 3; padding: 22px 30px 20px; text-align: center; box-shadow: 0 12px 40px rgba(0,0,0,.5); }
 #death .dtitle { font-size: 22px; font-weight: 600; }
 #death b { color: #ff6b81; }
-#winner { position: fixed; left: 50%; top: 30%; transform: translate(-50%, -50%); padding: 20px 30px 18px; text-align: center; z-index: 4; box-shadow: 0 12px 40px rgba(0,0,0,.5); }
+#winner { order: 2; padding: 20px 30px 18px; text-align: center; box-shadow: 0 12px 40px rgba(0,0,0,.5); }
 #winner .dtitle { font-size: 24px; } #winner b { color: var(--accent2); }
 #winner .dsub { color: var(--dim); font-size: 13px; margin: 6px 0 14px; }
 #winner .dbtns { display: flex; gap: 10px; justify-content: center; }
@@ -72,14 +88,14 @@ body.botsonly #seek, body.botsonly #btnRejoin { display: none; }
 #death .dsub { color: var(--dim); font-size: 13px; margin: 6px 0 16px; font-variant-numeric: tabular-nums; }
 #death .dbtns { display: flex; gap: 10px; justify-content: center; }
 #death button { font-size: 14px; --py: 8px; padding-inline: 14px; }
-#paused { position: fixed; left: 50%; top: 20%; transform: translate(-50%, -50%); padding: 16px 28px; text-align: center; font-size: 22px; font-weight: 600; z-index: 4; }
+#paused { order: 1; padding: 16px 28px; text-align: center; font-size: 22px; font-weight: 600; }
 #paused .dim { font-size: 12px; font-weight: 400; color: var(--dim); margin-top: 6px; }
 button kbd { background: rgba(0,0,0,.25); border-color: rgba(255,255,255,.18); line-height: 1.5; }
 /* Buttons with a key badge: label and badge centred as one group, on one line. */
 button:has(kbd) { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
 
-#bottombar { position: fixed; left: 50%; transform: translateX(-50%); bottom: 14px; display: flex; align-items: center; gap: 12px; padding: 7px 10px; max-width: calc(100vw - 28px); }
-body.mode-replay #bottombar { width: min(980px, calc(100vw - 28px)); }
+#bottombar { grid-area: 2 / 1 / 3 / 4; justify-self: center; display: flex; align-items: center; gap: 12px; padding: 7px 10px; max-width: 100%; }
+body.mode-replay #bottombar { width: min(980px, 100%); }
 body.mode-play:not(.spectating) #bottombar { display: none; }
 #replayCtl { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
 #replayCtl > * { flex: none; }
@@ -126,13 +142,12 @@ code { background: rgba(255,255,255,.06); padding: 1px 5px; border-radius: 4px; 
 #reportBody .feed div:hover { color: var(--accent); }
 
 /* minimap + brain */
-#minimap { position: fixed; right: 14px; bottom: 14px; left: auto; top: auto; width: 180px; height: 180px; border-radius: 10px; border: 1px solid var(--line); cursor: crosshair; }
-body.mode-replay #minimap, body.spectating #minimap { bottom: 70px; }
-#brain { position: fixed; left: 14px; bottom: 30px; width: 400px; padding: 8px 10px 6px; }
-body.mode-replay #brain, body.spectating #brain { bottom: 70px; }
-#brain canvas { position: static; width: 100%; height: 220px; }
-#brain.netview { width: 440px; }
-#brain.netview canvas { height: 300px; }
+#minimap { flex: none; margin-top: auto; width: 180px; height: 180px; border-radius: 10px; border: 1px solid var(--line); cursor: crosshair; }
+#brain { position: relative; margin-top: auto; width: min(400px, calc(100vw - 300px)); padding: 8px 10px 6px; }
+/* Canvas height follows the window height (not flex), so it never feeds back into its own size. */
+#brain canvas { position: static; width: 100%; height: clamp(120px, calc(100vh - 340px), 220px); }
+#brain.netview { width: min(440px, calc(100vw - 300px)); }
+#brain.netview canvas { height: clamp(150px, calc(100vh - 300px), 300px); }
 #brain .netinfo { position: absolute; left: 0; bottom: calc(100% + 8px); width: 300px; background: rgba(14, 20, 38, 0.94); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; pointer-events: none; }
 .netinfo { font-size: 12px; line-height: 1.45; }
 .lab .netinfo { margin-top: 6px; min-height: 90px; }
@@ -178,7 +193,7 @@ tr.human td { color: var(--accent2); }
 .spark { display: block; }
 .feed .time { font: 11px ui-monospace, monospace; color: var(--dim); margin-right: 8px; }
 
-#perf { position: fixed; left: 14px; bottom: 6px; padding: 3px 8px; font-size: 10px; z-index: 3; }
+#perf { padding: 3px 8px; font-size: 10px; }
 #reportBody .legend span { display: inline-block; white-space: nowrap; }
 table.matrix th small { display: block; font-size: 10px; color: var(--dim); font-weight: 400; max-width: 64px; overflow: hidden; text-overflow: ellipsis; }
 #perf { white-space: nowrap; }
@@ -189,7 +204,7 @@ table.matrix th small { display: block; font-size: 10px; color: var(--dim); font
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chips button { --py: 3px; padding-inline: 9px; font-size: 12px; border-radius: 999px; }
 /* legend */
-#legend { position: fixed; right: 258px; top: 56px; max-height: calc(100vh - 80px); overflow: auto; width: 330px; padding: 12px 14px; font-size: 12.5px; z-index: 5; }
+#legend { position: absolute; right: calc(100% + 10px); top: 0; max-height: 100%; overflow: auto; width: 330px; padding: 12px 14px; font-size: 12.5px; z-index: 5; }
 #legend h3 { margin: 4px 0 8px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); }
 #legend .lg { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 8px; line-height: 1.35; color: #c4cdea; }
 #legend .lg svg { width: 24px; height: 24px; flex: none; }
@@ -260,13 +275,14 @@ button.path { display: flex; flex-direction: column; align-items: stretch; justi
 .labtrain .col2 { overflow: auto; }
 #labChartBox { position: relative; flex: 1; min-height: 220px; }
 #labChartBox canvas { position: absolute; inset: 0; }
-.keyhint { float: right; text-transform: none; letter-spacing: 0; font-weight: 400; }
+.keyhint { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 400; }
 .keyhint kbd { font: inherit; font-size: 11px; padding: 0 4px; border: 1px solid var(--line); border-radius: 4px; }
-.genehead { margin-top: 4px !important; }
+/* Both column headers: one row of the same height, so their titles line up. */
+.labtrain .col > h3:first-child, .genehead { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 12px; min-height: 30px; margin: 4px 0 8px !important; }
 @media (max-width: 1300px), (max-height: 680px) {
   .labtrain { grid-template-columns: minmax(0, 1fr); }
   #labChartBox { flex: none; height: 300px; }
-  .genehead { margin-top: 18px !important; }
+  .labtrain .col2 .genehead { margin-top: 18px !important; }
 }
 .labgrid { display: grid; grid-template-columns: 290px 1fr; gap: 28px; margin-top: 12px; }
 .lab h3 { margin: 18px 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--dim); font-weight: 600; }
@@ -304,6 +320,7 @@ button:disabled { opacity: .55; cursor: default; }
   .card.lab { overflow: auto; }
   .card.lab > .labgrid { flex: none; }
   .labgrid > aside, .labgrid > main { overflow: visible; }
+  .labgrid > aside { max-width: 520px; }
   .labhead { flex-wrap: wrap; gap: 8px 16px; }
 }
 @media (max-width: 640px) { .paths { grid-auto-flow: row; } }
@@ -340,7 +357,7 @@ table.mine button.danger:hover { background: rgba(255,94,122,.35); }
 .minehead .button { white-space: nowrap; }
 .shared { padding: 12px 14px; border-radius: 10px; background: rgba(110,231,255,.08); border: 1px solid rgba(110,231,255,.3); margin-bottom: 12px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 
-.genehead { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 18px; }
+.genehead { display: flex; justify-content: space-between; gap: 12px; margin-top: 18px; }
 .genehead h3 { margin: 0; }
 table.labparts td.up, .up { color: #5ee08a; }
 table.labparts td.down { color: #ff8a8a; }
