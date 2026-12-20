@@ -67,6 +67,7 @@ export interface AgariumExports {
   train_state(): number;
   train_champion(): number;
   train_start(): number;
+  train_reference(): number;
   player_at_rank(rank: number): number;
   train_revert(g: number): number;
   train_add_unit(): number;
@@ -146,6 +147,8 @@ export interface TrainState {
   /** Size of the trial changes now, whether it adapts to the signal, and the thresholds it uses. */
   sigma: number;
   autoSigma: boolean;
+  /** Started from random weights; tests also measure it against the unchanged strategy. */
+  random: boolean;
   agreeLow: number;
   agreeHigh: number;
   /** Hidden units trained now (nets; 1 = on). */

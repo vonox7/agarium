@@ -1163,6 +1163,14 @@ pub extern "C" fn train_start() -> usize {
     with(|a| a.put(j))
 }
 
+/// Page: with random start weights, the strategy the run measures itself
+/// against, as a genome file (empty otherwise).
+#[unsafe(no_mangle)]
+pub extern "C" fn train_reference() -> usize {
+    let j = TRAINER.with(|t| t.borrow().as_ref().and_then(|t| t.reference.as_ref()).map_or(String::new(), |r| r.to_text()));
+    with(|a| a.put(j))
+}
+
 // ---- the user's strategies, comparisons, saved runs ---------------------
 
 /// Sets the user's strategies: genome texts in `in_buf`, separated by a line

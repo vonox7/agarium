@@ -146,6 +146,9 @@ pub struct Settings {
     /// Place and size count only the last this many seconds of each game (0 = all of it).
     pub last_secs: f64,
     pub weights: [f64; 3],
+    /// Start from random weights instead of the strategy's genome (shows that
+    /// training finds good weights on its own; the strategy is the reference).
+    pub random: bool,
     /// The text this was parsed from (saved with the run).
     pub text: String,
 }
@@ -187,6 +190,7 @@ impl Settings {
             game_ranks: get(&kv, "game_ranks", 1u8)? != 0,
             last_secs: get(&kv, "last_secs", 0.0f64)?.max(0.0),
             weights: [w("w_alive")?, w("w_place")?, w("w_size")?],
+            random: get(&kv, "random", 0u8)? != 0,
             text: text.to_string(),
             base,
         })
@@ -382,6 +386,9 @@ pub struct Trainer {
     effects: Option<(u32, Vec<(f32, f32)>)>,
     /// Size of the trial changes now (the setting, or adapted: `auto_sigma`).
     sigma: f32,
+    /// With `random`: the strategy the run would otherwise have started from,
+    /// to measure the trained bot against.
+    pub reference: Option<Spec>,
 }
 
 /// Average agreement (cosine between the directions of the two game halves)
@@ -407,9 +414,27 @@ impl Trainer {
         }
         bots::parse_roster(&s.opponents)?;
         let n = genes.len();
-        let mut t = Trainer { theta: Vec::new(), m: vec![0.0; n], v: vec![0.0; n], results: vec![None; s.games], generation: 0, history: Vec::new(), genes, active: bots::units::initial(&s.base.kind, &s.base.genome), effects: None, sigma: s.sigma, s };
+        let mut t = Trainer { theta: Vec::new(), m: vec![0.0; n], v: vec![0.0; n], results: vec![None; s.games], generation: 0, history: Vec::new(), genes, active: bots::units::initial(&s.base.kind, &s.base.genome), effects: None, sigma: s.sigma, reference: None, s };
+        if t.s.random {
+            t.randomize();
+        }
         t.theta = t.scale(&t.s.base.genome);
         Ok(t)
+    }
+
+    /// Replaces the starting genome by random values, uniform over each
+    /// gene's range, and keeps the original as the reference. Hidden units of
+    /// a net that are switched off stay off (their weights stay 0), so the
+    /// net keeps its shape.
+    fn randomize(&mut self) {
+        self.reference = Some(self.s.base.clone());
+        let mut rng = Rng::new(self.s.seed ^ 0x5241_4E44_4F4D);
+        let units = bots::units::of_genes(&self.s.base.kind);
+        for (i, ge) in self.genes.iter().enumerate() {
+            if units.get(i).copied().flatten().is_none_or(|j| self.active.get(j).copied().unwrap_or(true)) {
+                self.s.base.genome[i] = ge.min + rng.f32() * (ge.max - ge.min);
+            }
+        }
     }
 
     fn scale(&self, g: &[f32]) -> Vec<f32> {
@@ -779,6 +804,9 @@ impl Trainer {
         let mut o = String::from("agarium-training 2\n");
         let _ = writeln!(o, "settings {}", self.s.text.replace('\n', "\u{1f}"));
         let _ = writeln!(o, "base {} {} {}", self.s.base.kind, self.s.base.label, fl(&self.s.base.genome));
+        if let Some(r) = &self.reference {
+            let _ = writeln!(o, "ref {} {} {}", r.kind, r.label, fl(&r.genome));
+        }
         let _ = writeln!(o, "gen {}", self.generation);
         let _ = writeln!(o, "theta {}\nm {}\nv {}", fl(&self.theta), fl(&self.m), fl(&self.v));
         let units = |a: &[bool]| a.iter().map(|&x| if x { '1' } else { '0' }).collect::<String>();
@@ -848,6 +876,11 @@ impl Trainer {
                     } else {
                         tr.s.base = Spec { kind: kind.into(), label: label.into(), genome: f32s(g)? };
                     }
+                }
+                "ref" => {
+                    let mut p = rest.splitn(3, ' ');
+                    let (kind, label, g) = (p.next().unwrap_or(""), p.next().unwrap_or(""), p.next().unwrap_or(""));
+                    tr.reference = Some(Spec { kind: kind.into(), label: label.into(), genome: f32s(g)? });
                 }
                 "gen" => tr.generation = rest.trim().parse().map_err(|_| "bad gen")?,
                 "theta" => tr.theta = f32s(rest)?,
@@ -934,7 +967,7 @@ impl Trainer {
                 .join(","),
         );
         let bools = |a: &[bool]| a.iter().map(|&x| if x { "1" } else { "0" }).collect::<Vec<_>>().join(",");
-        let _ = write!(j, "],\"sigma\":{},\"autoSigma\":{},\"agreeLow\":{AGREE_LOW},\"agreeHigh\":{AGREE_HIGH},\"active\":[{}],\"effects\":", f(self.sigma as f64), self.s.auto_sigma, bools(&self.active));
+        let _ = write!(j, "],\"random\":{},\"sigma\":{},\"autoSigma\":{},\"agreeLow\":{AGREE_LOW},\"agreeHigh\":{AGREE_HIGH},\"active\":[{}],\"effects\":", self.reference.is_some(), f(self.sigma as f64), self.s.auto_sigma, bools(&self.active));
         match &self.effects {
             Some((g, e)) => {
                 let _ = write!(j, "{{\"gen\":{g},\"effect\":[{}],\"mean\":[{}]}}", e.iter().map(|x| f(x.0 as f64)).collect::<Vec<_>>().join(","), e.iter().map(|x| f(x.1 as f64)).collect::<Vec<_>>().join(","));
@@ -1138,3 +1171,25 @@ pub fn compare_to_text(r: &[(String, u32, Score)]) -> String {
     o
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `random = 1`: a random start inside the gene ranges, the strategy kept
+    /// as the reference, and both survive saving and loading the run.
+    #[test]
+    fn random_start_keeps_the_strategy_as_reference() {
+        let t = Trainer::new(Settings::parse("from = radar\nrandom = 1\nseed = 3").unwrap()).unwrap();
+        let r = t.reference.clone().expect("reference");
+        assert_eq!(r.genome, bots::parse_spec("radar").unwrap().genome);
+        assert_ne!(t.s.base.genome, r.genome);
+        for (v, g) in t.s.base.genome.iter().zip(&t.genes) {
+            assert!(*v >= g.min && *v <= g.max);
+        }
+        let l = Trainer::load(&t.save()).unwrap();
+        assert_eq!(l.s.base.genome, t.s.base.genome);
+        assert_eq!(l.reference.unwrap().genome, r.genome);
+        assert!(Trainer::new(Settings::parse("from = radar").unwrap()).unwrap().reference.is_none());
+    }
+}
