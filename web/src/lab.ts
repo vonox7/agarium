@@ -4,6 +4,7 @@
 import { compareWith, initCompare, renderCompare } from './compare';
 import { addStrategy, decodeShare, freeName, nameProblem, onStrategiesChange, parse, removeStrategy, shareUrl, strategies, strategyCss } from './library';
 import { Pool } from './pool';
+import { drawNetGraph, netInfoHtml, netNodeAt, type NetKind, type NetLayout } from './netgraph';
 import { hideTip, showTip } from './tips';
 import type { AgariumExports, MyStrategy, TrainGen, TrainState } from './types';
 
@@ -158,8 +159,18 @@ export function initLab(hooks: LabHooks): void {
   chart.onmouseleave = () => { hoverGen = -1; hideTip(); drawScore(); };
   chart.onclick = (e) => { const g = genAt(chart, e.offsetX); if (g >= 1 && state?.history[g - 1]) { selected = g - 1; draw(); renderGen(); } };
   const genes = $<HTMLCanvasElement>('#labGenes');
-  genes.onmousemove = (e) => { const t = geneTip(genes, e.offsetX, e.offsetY); if (t) showTip(t, e.clientX, e.clientY); else hideTip(); };
-  genes.onmouseleave = hideTip;
+  genes.onmousemove = (e) => {
+    if (isNet() && netLayout) {
+      const id = netNodeAt(netLayout, e.offsetX, e.offsetY);
+      genes.style.cursor = 'pointer';
+      if (id !== netHover) { netHover = id; drawGenes(); }
+      return;
+    }
+    genes.style.cursor = '';
+    const t = geneTip(genes, e.offsetX, e.offsetY); if (t) showTip(t, e.clientX, e.clientY); else hideTip();
+  };
+  genes.onmouseleave = () => { hideTip(); if (netHover != null) { netHover = null; if (isNet()) drawGenes(); } };
+  genes.onclick = (e) => { if (!isNet() || !netLayout) return; const id = netNodeAt(netLayout, e.offsetX, e.offsetY); netPin = id === netPin ? null : id; drawGenes(); };
   addEventListener('resize', () => { if (!$('#lab').classList.contains('hidden')) draw(); });
   // The chart's box changes height with the table below it.
   let boxH = 0;
@@ -557,39 +568,21 @@ function genTip(g: number): string {
 
 // ---- genes --------------------------------------------------------------------
 
-/** A weight matrix inside a net's genome: rows x cols weights (row-major), then optionally one bias per row. */
-interface Grid { title: string; rows: string[]; cols: string[]; groups?: [string, number][]; at: number; bias?: number; rotate?: boolean }
+const isNet = (): boolean => state?.kind === 'neural' || state?.kind === 'radar';
 
-const NEURAL_IN = ['food x', 'food y', 'danger x', 'danger y', 'prey x', 'prey y', 'virus x', 'virus y', 'wall x', 'wall y', 'size', 'prey near', 'merge ready'];
-const OUTS = ['move x', 'move y', 'split', 'eject'];
-const hidden = (n: number) => Array.from({ length: n }, (_, k) => `hidden ${k + 1}`);
-const RADAR_F = ['food', 'threat', 'prey', 'obstacle'].flatMap((c) => ['ahead', 'beside', 'behind'].map((p) => `${c} ${p}`)).concat(['size', 'cells', 'merge ready']);
-const RADAR_H = ['size', 'cells', 'merge ready', 'most prey', 'most threat'];
-
-const NET_SHAPE: Record<string, Grid[]> = {
-  neural: [
-    { title: 'Inputs → hidden neurons', rows: hidden(6), cols: NEURAL_IN, at: 0, bias: 6 * 13, rotate: true },
-    { title: 'Hidden neurons → outputs', rows: OUTS, cols: ['1', '2', '3', '4', '5', '6'], at: 6 * 13 + 6, bias: 6 * 13 + 6 + 4 * 6 },
-  ],
-  radar: [
-    { title: 'What a direction looks like → hidden neurons (shared by all 8 directions)', rows: hidden(6), cols: RADAR_F, groups: [['food', 3], ['threat', 3], ['prey', 3], ['obstacle', 3], ['globals', 3]], at: 0, bias: 90, rotate: true },
-    { title: 'Hidden neurons → direction score', rows: ['score'], cols: ['1', '2', '3', '4', '5', '6'], at: 96 },
-    // Each unit: 5 weights then its bias.
-    { title: 'Split and eject', rows: ['split', 'eject'], cols: [...RADAR_H, 'bias'], at: 102, rotate: true },
-  ],
-};
-
-const isNet = (): boolean => !!state && !!NET_SHAPE[state.kind];
-
-/** Where each weight sits in the matrix view. */
-interface Cell { x: number; y: number; s: number; gene: number; label: string }
-let cells: Cell[] = [];
+/** Net graph: layout of the last draw (for hover), the hovered and the pinned node. */
+let netLayout: NetLayout | null = null;
+let netHover: number | null = null;
+let netPin: number | null = null;
+let netKind = '';
 
 function drawGenes(): void {
   const c = $<HTMLCanvasElement>('#labGenes');
   $('#labNetMode').classList.toggle('hidden', !isNet());
   for (const b of document.querySelectorAll<HTMLElement>('#labNetMode [data-nm]')) b.classList.toggle('on', b.dataset.nm === netMode);
   if (isNet()) return drawNet(c);
+  $('#labNetInfo').classList.add('hidden');
+  netLayout = null;
   const genes = state?.genes ?? [];
   const rowH = 16;
   const h = Math.max(40, genes.length * rowH + 4);
@@ -627,77 +620,20 @@ function drawGenes(): void {
   }
 }
 
-/** The net as its weight matrices, at the selected generation. */
+/** The net as a graph, at the selected generation. */
 function drawNet(c: HTMLCanvasElement): void {
-  const grids = NET_SHAPE[state!.kind];
   const g = state!.history[selected]?.champ ?? state!.current;
-  const start = state!.start;
-  const w = c.clientWidth;
-  const left = 96;
-  const maxCols = Math.max(...grids.map((q) => q.cols.length + (q.bias != null ? 1 : 0)));
-  const s = Math.max(8, Math.min(26, Math.floor((w - left - 16) / maxCols)));
-  // Layout pass: heights.
-  const heads = grids.map((q) => (q.groups ? 34 : q.rotate ? 78 : 30));
-  let h = 4;
-  const tops = grids.map((q, k) => { const t = h + heads[k]; h = t + q.rows.length * s + 18; return t; });
+  if (netKind !== state!.kind) { netKind = state!.kind; netPin = netHover = null; }
+  const h = state!.kind === 'radar' ? 520 : 470;
   const x = sizeCanvas(c, h);
-  cells = [];
-  x.font = '11px ui-sans-serif, system-ui, sans-serif';
   const gen = state!.history[selected] ? `after generation ${selected + 1}` : 'now';
   $('#labGenesHint').textContent = netMode === 'change'
-    ? `All ${start.length} weights ${gen}. Black = same as the starting bot · cyan = raised · orange = lowered.`
-    : `All ${start.length} weights ${gen}. Cyan = positive (excites) · orange = negative (inhibits) · black = 0 (no connection).`;
-  const color = (i: number) => (netMode === 'change' ? diverge((g[i] - start[i]) / 1.5) : diverge(g[i] / 4));
-  grids.forEach((q, k) => {
-    const top = tops[k];
-    x.fillStyle = '#dfe7ff';
-    x.textAlign = 'left';
-    x.fillText(q.title, left, top - heads[k] + 12);
-    x.fillStyle = '#8592b8';
-    if (q.groups) {
-      let col = 0;
-      for (const [name, n] of q.groups) {
-        x.textAlign = 'center';
-        x.fillText(name, left + (col + n / 2) * s, top - 6);
-        x.fillRect(left + col * s, top - 3, n * s - 2, 1);
-        col += n;
-      }
-    } else if (q.rotate) {
-      q.cols.forEach((name, i) => {
-        x.save();
-        x.translate(left + i * s + s / 2 + 3, top - 4);
-        x.rotate(-Math.PI / 3);
-        x.textAlign = 'left';
-        x.fillText(name, 0, 0);
-        x.restore();
-      });
-    } else {
-      q.cols.forEach((name, i) => { x.textAlign = 'center'; x.fillText(name, left + i * s + s / 2, top - 6); });
-    }
-    if (q.bias != null) { x.textAlign = 'center'; x.fillText('bias', left + q.cols.length * s + 6 + s / 2, top - 6); }
-    const nc = q.cols.length;
-    q.rows.forEach((row, r) => {
-      x.fillStyle = '#8592b8';
-      x.textAlign = 'right';
-      x.fillText(row, left - 8, top + r * s + s / 2 + 4);
-      for (let i = 0; i <= nc; i++) {
-        if (i === nc && q.bias == null) break;
-        const gi = i < nc ? q.at + r * nc + i : q.bias! + r;
-        const cx = left + i * s + (i === nc ? 6 : 0);
-        x.fillStyle = color(gi);
-        x.fillRect(cx, top + r * s, s - 1, s - 1);
-        cells.push({ x: cx, y: top + r * s, s, gene: gi, label: i < nc ? `${q.cols[i]} → ${row}` : `bias of ${row}` });
-      }
-    });
-  });
-}
-
-/** Change: orange (lower) → black (same) → cyan (higher); t in -1..1. */
-function diverge(t: number): string {
-  t = Math.max(-1, Math.min(1, t));
-  const [r, g, b] = t < 0 ? [240, 138, 52] : [110, 231, 255];
-  const a = Math.abs(t) ** 0.6;
-  return `rgb(${Math.round(16 + (r - 16) * a)},${Math.round(20 + (g - 20) * a)},${Math.round(36 + (b - 36) * a)})`;
+    ? `All ${g.length} weights ${gen}, as change since the starting bot. Hover a node to see what goes in and out; click to pin it.`
+    : `All ${g.length} weights ${gen}. Hover a node to see what goes in and out; click to pin it.`;
+  netLayout = drawNetGraph(x, c.clientWidth, h, { kind: state!.kind as NetKind, g, start: state!.start, mode: netMode }, netPin ?? netHover);
+  const info = $('#labNetInfo');
+  info.classList.remove('hidden');
+  info.innerHTML = netInfoHtml(netLayout, netPin ?? netHover);
 }
 
 /** Dark blue → cyan → yellow. */
@@ -713,12 +649,7 @@ function heat(t: number): string {
 function geneTip(c: HTMLCanvasElement, ox: number, oy: number): string | undefined {
   if (!state) return;
   const f = (v: number) => (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(2));
-  if (isNet()) {
-    const cell = cells.find((q) => ox >= q.x && ox < q.x + q.s && oy >= q.y && oy < q.y + q.s);
-    if (!cell) return;
-    const g = state.history[selected]?.champ ?? state.current;
-    return [`**${cell.label}**`, `Starting bot: ${f(state.start[cell.gene])}`, `Now: **${f(g[cell.gene])}** (${g[cell.gene] >= state.start[cell.gene] ? '+' : ''}${f(g[cell.gene] - state.start[cell.gene])})`, 'Range −4 … +4'].join('\n');
-  }
+  if (isNet()) return;
   const genes = state.genes;
   const rowH = 16;
   const r = Math.floor((oy - 2) / rowH);

@@ -1,4 +1,5 @@
-import type { Brain, BrainField, BrainNet, BrainRadar } from './types';
+import type { Brain, BrainField, BrainRadar } from './types';
+import { drawNetGraph, netInfoHtml, netNodeAt, type NetLayout } from './netgraph';
 import { addTip, explain, showTip, tipAt, type TipBox } from './tips';
 
 /** Hover boxes for the brain panel (CSS px) and for the in-world overlay (device px). */
@@ -7,24 +8,27 @@ export const worldTips: TipBox[] = [];
 
 // Live view of the followed bot's decision making.
 //  - field bots: each steering term as a weighted arrow, plus the resulting direction
-//  - neural bots: the whole 10-6-3 network, edges colored by weight and lit by signal flow
+//  - neural and radar bots: the whole net as a graph (netgraph.ts), lit by the signal flowing now
 
 type RGB = [number, number, number];
-const POS: RGB = [110, 231, 255]; // cyan  = positive
-const NEG: RGB = [255, 122, 89]; // orange = negative
 const TERM_COLORS: Record<string, string> = { food: '#96c8ff', prey: '#ffd24f', danger: '#ff5e7a', memory: '#ff9fb0', virus: '#55e37a', wall: '#8f7bff', hide: '#4fd1ff' };
 
 function esc(t: string): string { return t.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'); }
 function rgba(c: RGB, a: number): string { return `rgba(${c[0]},${c[1]},${c[2]},${a})`; }
-function signed(v: number, a = 1): string { return rgba(v >= 0 ? POS : NEG, a); }
 
 let canvas: HTMLCanvasElement | null = null;
 let ctx: CanvasRenderingContext2D;
 let last = '';
+/** Net graph in the panel: layout of the last frame, hovered / pinned node, the info box above the panel. */
+let liveLayout: NetLayout | null = null;
+let liveHover: number | null = null;
+let livePin: number | null = null;
+let info: HTMLDivElement;
+let liveInfoHtml = '';
 
 export function drawBrain(panel: HTMLElement, getData: () => Brain | null): void {
   const d = getData();
-  if (!d) { panel.classList.add('hidden'); last = ''; return; }
+  if (!d) { panel.classList.add('hidden'); last = ''; liveLayout = null; return; }
   panel.classList.remove('hidden');
   if (!canvas) {
     canvas = panel.querySelector('canvas')!;
@@ -32,162 +36,58 @@ export function drawBrain(panel: HTMLElement, getData: () => Brain | null): void
     const cv = canvas;
     cv.addEventListener('mousemove', (e) => {
       const r = cv.getBoundingClientRect();
+      if (liveLayout) {
+        liveHover = netNodeAt(liveLayout, e.clientX - r.left, e.clientY - r.top);
+        showTip(undefined, 0, 0);
+        cv.style.cursor = 'pointer';
+        return;
+      }
       const t = tipAt(panelTips, e.clientX - r.left, e.clientY - r.top);
       showTip(t, e.clientX, e.clientY);
       cv.style.cursor = t ? 'help' : '';
     });
-    cv.addEventListener('mouseleave', () => showTip(undefined, 0, 0));
+    cv.addEventListener('mouseleave', () => { showTip(undefined, 0, 0); liveHover = null; });
+    cv.addEventListener('click', (e) => {
+      if (!liveLayout) return;
+      const r = cv.getBoundingClientRect();
+      const id = netNodeAt(liveLayout, e.clientX - r.left, e.clientY - r.top);
+      livePin = id === livePin ? null : id;
+    });
+    info = document.createElement('div');
+    info.className = 'netinfo hidden';
+    panel.appendChild(info);
   }
   panelTips.length = 0;
   const dpr = Math.min(devicePixelRatio || 1, 2);
   const w = canvas.clientWidth, h = canvas.clientHeight;
-  if (canvas.width !== Math.round(w * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
   const title = panel.querySelector<HTMLElement>('.btitle')!;
-  if (d.type === 'radar') {
-    if (last !== 'radar') title.innerHTML = `<span class="tt" data-tip="${esc(explain('radar')! + '\n\n**Left:** what it senses now\n**Middle:** its 6 shared neurons, and the direction scores\n**Right:** split and eject\nHover any label for details.')}">Radar net</span>`;
-    drawRadar(d, w, h);
-  } else if (d.type === 'net') {
-    if (last !== 'net') title.innerHTML = `<span class="tt" data-tip="${esc(explain('neural')! + '\n\nLines = weights: {+} cyan · {-} orange\nBrightness = signal flowing now\nHover any label for details.')}">Neural net</span>`;
-    drawNet(d, w, h);
+  const isNet = d.type === 'radar' || d.type === 'net';
+  panel.classList.toggle('netview', isNet);
+  if (d.type !== last) { liveHover = livePin = null; }
+  if (isNet) {
+    if (last !== d.type) {
+      const name = d.type === 'radar' ? 'Radar net' : 'Neural net';
+      const how = d.type === 'radar'
+        ? '\n\n**Left:** what the direction it picked looks like\n**Middle:** the 6 shared neurons; the ring around each = its activation in all 8 directions\n**Right:** direction shares, split, eject'
+        : '\n\n**Left:** what it senses\n**Middle:** 6 hidden neurons\n**Right:** outputs';
+      title.innerHTML = `<span class="tt" data-tip="${esc(explain(d.type === 'radar' ? 'radar' : 'neural')! + how + '\n\nLines: {+} cyan · {-} orange, thickness = signal flowing now (weight × input)\nHover a node to see what goes in and out; click to pin it.')}">${name}</span>`;
+    }
+    const focus = livePin ?? liveHover;
+    liveLayout = drawNetGraph(ctx, w, h, { kind: d.type === 'radar' ? 'radar' : 'neural', g: d.g, x: d.x, mode: 'signal' }, focus, true);
+    const html = focus == null ? '' : netInfoHtml(liveLayout, focus);
+    if (html !== liveInfoHtml) { liveInfoHtml = html; info.innerHTML = html; info.classList.toggle('hidden', !html); }
   } else {
+    liveLayout = null;
+    if (liveInfoHtml) { liveInfoHtml = ''; info.innerHTML = ''; info.classList.add('hidden'); }
     if (last !== 'field') title.innerHTML = `<span class="tt" data-tip="${esc(explain('field')! + '\n\n**Bars:** strength of each pull right now\n**White arrow:** the resulting direction\nHover any label for details.')}">Steering field</span>`;
     drawField(d, w, h);
   }
   last = d.type;
 }
 
-
-const sign = (w: number) => (w >= 0 ? '{+}' : '{-}');
-
-/** Hover text for one hidden neuron: what it listens to most (pre-formatted
- * lines, strongest first), and which outputs it drives. */
-function neuronTip(j: number, act: number, bias: number, listens: string[], outs: { label: string; w: number }[]): string {
-  if (!listens.length || !outs.some((o) => Math.abs(o.w) > 0.01)) {
-    return `**Unused neuron ${j + 1}**\nIts weights are all 0, so it does nothing yet.\nThe hand-made starting weights only use a few neurons; training (the **Training lab**) can recruit the rest.`;
-  }
-  const drives = outs.filter((o) => Math.abs(o.w) > 0.05).map((o) => `${sign(o.w)} ${o.label} ${Math.abs(o.w).toFixed(1)}`).join(' · ');
-  return [
-    `**Hidden neuron ${j + 1}** · active ${act.toFixed(2)}`,
-    '',
-    '**Gets more active with:**',
-    ...listens.slice(0, 6),
-    ...(Math.abs(bias) > 0.05 ? [`(bias ${bias.toFixed(1)})`] : []),
-    '',
-    `**Drives:** ${drives || '—'}`,
-    '{+} = raises it · {-} = lowers it',
-  ].join('\n');
-}
-
-/** Strongest single weights as tooltip lines. */
-function topWeights(ins: { label: string; w: number }[]): string[] {
-  return ins.filter((i) => Math.abs(i.w) > 0.05).sort((a, b) => Math.abs(b.w) - Math.abs(a.w)).map((i) => `${sign(i.w)} ${i.label} ${Math.abs(i.w).toFixed(1)}`);
-}
-
-function drawNet(d: BrainNet, w: number, h: number): void {
-  const { ni, nh, no, g, x, h: hid, y } = d;
-  const colX = [128, w / 2 + 40, w - 74];
-  const ys = (n: number, top = 14, bot = h - 14): number[] => Array.from({ length: n }, (_, i) => top + ((bot - top) * (i + 0.5)) / n);
-  const yi = ys(ni), yh = ys(nh, 30, h - 30), yo = ys(no, 50, h - 50);
-  const b1 = nh * ni, w2 = b1 + nh, b2 = w2 + no * nh;
-  const edge = (x0: number, y0: number, x1: number, y1: number, weight: number, signal: number) => {
-    const s = Math.min(1, Math.abs(signal));
-    ctx.strokeStyle = signed(weight, 0.12 + 0.75 * s);
-    ctx.lineWidth = 0.4 + Math.min(3.2, Math.abs(weight) * 0.9);
-    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
-  };
-  for (let j = 0; j < nh; j++) for (let i = 0; i < ni; i++) {
-    const wt = g[j * ni + i];
-    if (Math.abs(wt) > 0.02) edge(colX[0], yi[i], colX[1], yh[j], wt, wt * x[i]);
-  }
-  for (let k = 0; k < no; k++) for (let j = 0; j < nh; j++) {
-    const wt = g[w2 + k * nh + j];
-    if (Math.abs(wt) > 0.02) edge(colX[1], yh[j], colX[2], yo[k], wt, wt * hid[j]);
-  }
-  const node = (cx: number, cy: number, v: number, bias?: number) => {
-    ctx.beginPath(); ctx.arc(cx, cy, 7, 0, Math.PI * 2);
-    ctx.fillStyle = signed(v, 0.15 + 0.85 * Math.min(1, Math.abs(v)));
-    ctx.fill();
-    ctx.lineWidth = bias === undefined ? 1 : 1 + Math.min(3, Math.abs(bias));
-    ctx.strokeStyle = bias === undefined ? 'rgba(255,255,255,0.35)' : signed(bias, 0.8);
-    ctx.stroke();
-  };
-  ctx.font = '11px ui-sans-serif, system-ui, sans-serif';
-  ctx.textBaseline = 'middle';
-  const isPair = (names: string[], i: number) => names[i]?.endsWith(' x') && names[i + 1]?.endsWith(' y');
-  for (let i = 0; i < ni; i++) {
-    node(colX[0], yi[i], x[i]);
-    if (isPair(d.inputs, i)) {
-      // x/y inputs: one label and one direction arrow for the pair.
-      node(colX[0], yi[i + 1], x[i + 1]);
-      const name = d.inputs[i].slice(0, -2), my = (yi[i] + yi[i + 1]) / 2;
-      ctx.textAlign = 'left'; ctx.fillStyle = '#aab6dc';
-      ctx.fillText(name, 2, my);
-      addTip(panelTips, ctx, name, 2, my, `${explain(name)}\n\nArrow = direction · length = strength`);
-      compass(colX[0] - 30, my, Math.min(12, (yi[i + 1] - yi[i]) * 0.95), x[i], x[i + 1], TERM_COLORS[name] ?? '#dfe7ff', name);
-      // bracket joining the two nodes
-      ctx.strokeStyle = 'rgba(170,182,220,0.35)'; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.moveTo(colX[0] - 11, yi[i]); ctx.lineTo(colX[0] - 14, yi[i]); ctx.lineTo(colX[0] - 14, yi[i + 1]); ctx.lineTo(colX[0] - 11, yi[i + 1]); ctx.stroke();
-      i++;
-      continue;
-    }
-    ctx.textAlign = 'left'; ctx.fillStyle = '#aab6dc';
-    ctx.fillText(d.inputs[i], 2, yi[i]);
-    addTip(panelTips, ctx, d.inputs[i], 2, yi[i]);
-    ctx.textAlign = 'right'; ctx.fillStyle = Math.abs(x[i]) < 0.005 ? '#56608a' : signed(x[i], 0.95);
-    ctx.fillText(x[i].toFixed(2), colX[0] - 12, yi[i]);
-  }
-  for (let j = 0; j < nh; j++) {
-    const ins = d.inputs.map((n, i) => {
-      const m = n.match(/^(.*) ([xy])$/);
-      const label = m ? `{${m[1]}} ${m[2] === 'x' ? '→ right' : '↓ down'}` : `**${n}**`;
-      return { label, w: g[j * ni + i] };
-    });
-    const outs = d.outputs.map((n, k) => ({ label: `**${n}**`, w: g[w2 + k * nh + j] }));
-    const tip = neuronTip(j, hid[j], g[b1 + j], topWeights(ins), outs);
-    if (tip.startsWith('**Unused')) {
-      ctx.setLineDash([2, 3]); ctx.strokeStyle = 'rgba(170,182,220,0.3)'; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.arc(colX[1], yh[j], 5, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
-    } else {
-      node(colX[1], yh[j], hid[j], g[b1 + j]);
-    }
-    panelTips.push({ x: colX[1] - 9, y: yh[j] - 9, w: 18, h: 18, text: tip });
-  }
-  for (let k = 0; k < no; k++) {
-    node(colX[2], yo[k], y[k], g[b2 + k]);
-    if (isPair(d.outputs, k)) {
-      node(colX[2], yo[k + 1], y[k + 1], g[b2 + k + 1]);
-      const my = (yo[k] + yo[k + 1]) / 2;
-      ctx.textAlign = 'left'; ctx.fillStyle = '#dfe7ff';
-      ctx.fillText('move', colX[2] + 12, my - 22);
-      addTip(panelTips, ctx, 'move', colX[2] + 12, my - 22, '**move** · output\nWhere the net wants to go.\nArrow = direction (x and y outputs together).');
-      compass(colX[2] + 36, my + 4, 18, y[k], y[k + 1], '#ffffff', 'move');
-      k++;
-      continue;
-    }
-    ctx.textAlign = 'left'; ctx.fillStyle = '#dfe7ff';
-    ctx.fillText(d.outputs[k], colX[2] + 12, yo[k] - 6);
-    addTip(panelTips, ctx, d.outputs[k], colX[2] + 12, yo[k] - 6);
-    ctx.fillStyle = signed(y[k], 0.95);
-    ctx.fillText(y[k].toFixed(2), colX[2] + 12, yo[k] + 7);
-  }
-}
-
-/** Small dial: faint ring + arrow for an (x, y) vector of length up to ~1. */
-function compass(cx: number, cy: number, R: number, vx: number, vy: number, color: string, name: string): void {
-  ctx.strokeStyle = 'rgba(170,182,220,0.25)'; ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.stroke();
-  const m = Math.hypot(vx, vy);
-  if (m < 0.02) {
-    ctx.fillStyle = 'rgba(170,182,220,0.4)';
-    ctx.beginPath(); ctx.arc(cx, cy, 1.5, 0, Math.PI * 2); ctx.fill();
-  } else {
-    const len = Math.min(1, m) * R;
-    cellArrow(ctx, cx, cy, vx / m, vy / m, Math.max(len, 4), color, 2, Math.min(6, Math.max(3, len * 0.45)));
-  }
-  panelTips.push({ x: cx - R, y: cy - R, w: 2 * R, h: 2 * R, text: `${explain(name) ?? `**${name}**`}\n\nArrow = direction · length = strength\nx ${vx.toFixed(2)} · y ${vy.toFixed(2)}` });
-}
 
 function drawField(d: BrainField, w: number, h: number): void {
   const cx = 95, cy = h / 2, R = Math.min(80, h / 2 - 14);
@@ -291,126 +191,6 @@ export function drawRadarRing(c: CanvasRenderingContext2D, cx: number, cy: numbe
     c.stroke();
   }
   c.restore();
-}
-
-/** One polar glyph: rings = channels (inner to outer), wedges = directions. */
-function radarGlyph(cx: number, cy: number, R: number, sectors: number, value: (sector: number, channel: number) => number, color: (v: number, channel: number) => string): void {
-  const rings = CHANNEL_RGB.length;
-  const r0 = R * 0.22;
-  const step = (R - r0) / rings;
-  const da = (Math.PI * 2) / sectors;
-  for (let c = 0; c < rings; c++) {
-    for (let s = 0; s < sectors; s++) {
-      const a0 = s * da - da / 2, a1 = a0 + da;
-      ctx.beginPath();
-      ctx.arc(cx, cy, r0 + step * (c + 1) - 0.6, a0 + 0.02, a1 - 0.02);
-      ctx.arc(cx, cy, r0 + step * c + 0.6, a1 - 0.02, a0 + 0.02, true);
-      ctx.closePath();
-      ctx.fillStyle = color(value(s, c), c);
-      ctx.fill();
-    }
-  }
-}
-
-/** A ring of `n` wedges, one per direction, coloured by `color(sector)`. */
-function dirRing(cx: number, cy: number, R: number, n: number, color: (s: number) => string): void {
-  const da = (Math.PI * 2) / n;
-  for (let s = 0; s < n; s++) {
-    const a0 = s * da - da / 2 + 0.04, a1 = a0 + da - 0.08;
-    ctx.beginPath();
-    ctx.arc(cx, cy, R, a0, a1);
-    ctx.arc(cx, cy, R * 0.38, a1, a0, true);
-    ctx.closePath();
-    ctx.fillStyle = color(s);
-    ctx.fill();
-  }
-}
-
-function drawRadar(d: BrainRadar, w: number, h: number): void {
-  const { sectors: S, nf, nh, na, g, x, h: hid, p, y } = d;
-  const C = d.channels.length;
-  // Left: what the bot senses right now, and where it goes.
-  const R = Math.max(30, Math.min(50, h / 2 - 58)), cx = R + 6, cy = R + 6;
-  ctx.strokeStyle = 'rgba(120,150,220,0.25)';
-  ctx.beginPath(); ctx.arc(cx, cy, R + 1, 0, Math.PI * 2); ctx.stroke();
-  radarGlyph(cx, cy, R, S, (s, c) => x[c * S + s], (v, c) => rgba(CHANNEL_RGB[c], 0.07 + 0.93 * Math.min(1, Math.max(0, v))));
-  ctx.fillStyle = '#fff';
-  ctx.beginPath(); ctx.arc(cx, cy, 3, 0, Math.PI * 2); ctx.fill();
-  panelTips.push({ x: cx - R, y: cy - R, w: 2 * R, h: 2 * R, text: `${explain('radar view')}\n${explain('decision')}` });
-  const [mx, my] = d.dir, ml = Math.hypot(mx, my) || 1;
-  ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + (mx / ml) * R * 1.05, cy + (my / ml) * R * 1.05); ctx.stroke();
-  ctx.font = '10px ui-sans-serif, system-ui, sans-serif';
-  ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
-  let ky = 2 * R + 20;
-  d.channels.forEach((name, c) => {
-    const kx = 6 + (c % 2) * 70, y0 = ky + Math.floor(c / 2) * 13;
-    ctx.fillStyle = rgba(CHANNEL_RGB[c], 1);
-    ctx.fillRect(kx, y0 - 4, 8, 8);
-    ctx.fillStyle = '#aab6dc';
-    ctx.fillText(name, kx + 11, y0);
-    addTip(panelTips, ctx, name, kx + 11, y0, explain(name));
-  });
-  ky += 30;
-  d.globals.forEach((name, k) => {
-    const v = x[C * S + k];
-    const gx = 6 + (k % 2) * 70, gy = ky + Math.floor(k / 2) * 24;
-    ctx.fillStyle = '#aab6dc'; ctx.fillText(name, gx, gy);
-    addTip(panelTips, ctx, name, gx, gy);
-    ctx.fillStyle = signed(v, 0.95); ctx.fillText(v.toFixed(2), gx, gy + 12);
-  });
-
-  // Middle: the shared hidden neurons, each as 8 wedges = its activation when
-  // judging that direction; then the resulting direction shares.
-  const x0 = Math.max(2 * R + 20, 150), cols = 3, rows = Math.ceil(nh / cols);
-  const ox = w - 56;
-  const gr = Math.max(10, Math.min(24, (ox - x0 - 14) / cols / 2 - 6, (h - 8) / (rows + 1) / 2 - 9));
-  const step = (ox - x0 - 14) / cols;
-  ctx.font = '10px ui-sans-serif, system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  for (let j = 0; j < nh; j++) {
-    const px = x0 + step / 2 + (j % cols) * step, py = 4 + gr + Math.floor(j / cols) * (2 * gr + 18);
-    const ins = d.features.map((n, i) => ({ label: n, w: g[j * nf + i] }));
-    const out = g[nh * nf + nh + j];
-    const listens = topWeights(ins);
-    const tip = neuronTip(j, hid.reduce((a, _, k) => (k % nh === j ? Math.max(a, hid[k]) : a), -1), g[nh * nf + j], listens, [{ label: '**direction score**', w: out }]);
-    if (tip.startsWith('**Unused')) {
-      ctx.setLineDash([3, 4]); ctx.strokeStyle = 'rgba(170,182,220,0.22)'; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.arc(px, py, gr * 0.7, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
-    } else {
-      dirRing(px, py, gr, S, (s) => signed(hid[s * nh + j], 0.12 + 0.88 * Math.min(1, Math.abs(hid[s * nh + j]))));
-      ctx.fillStyle = signed(out, 0.95);
-      ctx.fillText(`${out >= 0 ? '+' : '−'}${Math.abs(out).toFixed(1)}`, px, py + gr + 8);
-    }
-    panelTips.push({ x: px - gr, y: py - gr, w: 2 * gr, h: 2 * gr + 14, text: `${tip}\n\n${explain('radar hidden')}\nNumber below = its weight in the direction score.` });
-  }
-  // Direction shares.
-  const sr = gr * 1.1, sx = x0 + step / 2 + step - sr * 0.6, sy = h - sr - 4;
-  const pmax = Math.max(...p, 1e-6);
-  dirRing(sx, sy, sr, S, (s) => `rgba(255,255,255,${(0.08 + 0.92 * (p[s] / pmax)).toFixed(3)})`);
-  ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + (mx / ml) * sr * 1.1, sy + (my / ml) * sr * 1.1); ctx.stroke();
-  ctx.fillStyle = '#aab6dc'; ctx.textAlign = 'left';
-  ctx.fillText('direction', sx + sr + 8, sy - 6);
-  ctx.fillText('scores', sx + sr + 8, sy + 6);
-  panelTips.push({ x: sx - sr, y: sy - sr, w: 2 * sr, h: 2 * sr, text: explain('direction score')! });
-
-  // Right: split and eject units.
-  ctx.font = '11px ui-sans-serif, system-ui, sans-serif';
-  const oys = d.heads.map((_, k) => (h * (k + 1)) / (d.heads.length + 1));
-  d.heads.forEach((name, k) => {
-    ctx.beginPath(); ctx.arc(ox, oys[k], 7, 0, Math.PI * 2);
-    ctx.fillStyle = signed(y[k], 0.15 + 0.85 * Math.min(1, Math.abs(y[k]))); ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 1; ctx.stroke();
-    ctx.textAlign = 'left'; ctx.fillStyle = '#dfe7ff';
-    ctx.fillText(name, ox + 11, oys[k] - 6);
-    const o = nh * nf + 2 * nh + k * (na + 1);
-    const lines = topWeights(d.headInputs.map((n, i) => ({ label: `**${n}**`, w: g[o + i] })));
-    const tipText = [`**${name}** · ${y[k].toFixed(2)} (${y[k] > 0 ? 'yes' : 'no'})`, k === 0 ? 'Above 0 = splits, toward where it goes.' : 'Above 0 = presses W.', '', ...lines, `(bias ${g[o + na].toFixed(1)})`].join('\n');
-    panelTips.push({ x: ox - 8, y: oys[k] - 14, w: 60, h: 28, text: tipText });
-    ctx.fillStyle = signed(y[k], 0.95);
-    ctx.fillText(y[k].toFixed(2), ox + 11, oys[k] + 7);
-  });
 }
 
 /** Arrow starting at (x, y) along unit vector (ux, uy). */
